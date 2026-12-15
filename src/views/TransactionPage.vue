@@ -79,9 +79,19 @@ function fillFromTx(tx) {
   expr.value = String(Number(tx.amount))
 }
 
-if (!isEdit.value) {
-  initNewForm()
-}
+let isDeleting = false
+
+// 路由切换（例如从 /edit/:id 直接跳到 /add 或 /add?date=...）时确保重置表单
+watch(
+  () => route.fullPath,
+  () => {
+    isDeleting = false
+    if (!isEdit.value) {
+      initNewForm()
+    }
+  },
+  { immediate: true }
+)
 
 // 编辑数据可能异步就绪（直接刷新 /edit/:id），出现后回填
 watch(
@@ -92,15 +102,16 @@ watch(
   { immediate: true }
 )
 
-// 直接打开 /add 时分类可能尚未从 IndexedDB 载入，载入后补选默认分类
-watch(expenseCategories, (list) => {
+// 直接打开 /add 时分类可能尚未从 IndexedDB 载入，载入后按当前收支类型补选默认分类
+watch(currentCategories, (list) => {
   if (!isEdit.value && !categoryId.value && list.length) {
     categoryId.value = list[0].id
   }
 })
 
-// 编辑目标不存在时回到首页
+// 编辑目标不存在时回到首页（主动删除触发的不误报）
 watch([initialized, editingTx], ([ready, tx]) => {
+  if (isDeleting) return
   if (isEdit.value && ready && !tx) {
     showToast('未找到该账单')
     router.replace('/')
@@ -242,6 +253,7 @@ async function pressSubmit() {
 
 async function handleDelete() {
   if (!editingTx.value?.id) return
+  isDeleting = true
   await deleteTransaction(editingTx.value.id, true)
   goBack()
 }

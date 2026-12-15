@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onDeactivated, onBeforeUnmount } from 'vue'
 import {
   Plus,
   GripVertical,
@@ -130,39 +130,27 @@ async function removeCat(id) {
   }
 }
 
-// ===== 分类列表拖拽排序（Pointer Events，兼容触屏与鼠标）=====
+// ===== 分类列表拖拽排序（Pointer Events，支持跨屏边缘自动滚动）=====
 const catListRef = ref(null)
-const dragState = ref(null) // { pointerId, startIndex, targetIndex, startY, offsetY, itemHeight }
+const dragState = ref(null) // { pointerId, startIndex, targetIndex, startY, lastClientY, startScrollTop, offsetY, itemHeight, scrollEl }
+let autoScrollRaf = 0
 
-function onDragHandleDown(e, idx) {
-  const rows = catListRef.value?.children
-  if (!rows || !rows.length || !visibleCategories.value[idx]) return
-  // 仅响应主按键（鼠标）
-  if (e.pointerType === 'mouse' && e.button !== 0) return
-  // 以首行实测高度作为行步长，避免写死行高
-  const itemHeight = rows[0].getBoundingClientRect().height
-  if (!itemHeight) return
-
-  dragState.value = {
-    pointerId: e.pointerId,
-    startIndex: idx,
-    targetIndex: idx,
-    startY: e.clientY,
-    offsetY: 0,
-    itemHeight
+function stopAutoScroll() {
+  if (autoScrollRaf) {
+    cancelAnimationFrame(autoScrollRaf)
+    autoScrollRaf = 0
   }
-  e.currentTarget.setPointerCapture?.(e.pointerId)
-  e.preventDefault()
 }
 
-function onDragHandleMove(e) {
+function updateDragPosition(clientY) {
   const st = dragState.value
-  if (!st || e.pointerId !== st.pointerId) return
+  if (!st) return
+  st.lastClientY = clientY
   const total = visibleCategories.value.length
-  // 限制位移，拖动项不会越出列表上下边界
+  const scrollDelta = st.scrollEl ? st.scrollEl.scrollTop - st.startScrollTop : 0
   const minOffset = -st.startIndex * st.itemHeight
   const maxOffset = (total - 1 - st.startIndex) * st.itemHeight
-  const offset = Math.min(maxOffset, Math.max(minOffset, e.clientY - st.startY))
+  const offset = Math.min(maxOffset, Math.max(minOffset, clientY - st.startY + scrollDelta))
   st.offsetY = offset
   st.targetIndex = Math.min(
     total - 1,
@@ -170,9 +158,65 @@ function onDragHandleMove(e) {
   )
 }
 
+function tickAutoScroll() {
+  const st = dragState.value
+  if (!st || !st.scrollEl) {
+    stopAutoScroll()
+    return
+  }
+  const rect = st.scrollEl.getBoundingClientRect()
+  const edge = 64
+  let speed = 0
+  if (st.lastClientY < rect.top + edge) {
+    speed = -Math.ceil(((rect.top + edge - st.lastClientY) / edge) * 10)
+  } else if (st.lastClientY > rect.bottom - edge) {
+    speed = Math.ceil(((st.lastClientY - (rect.bottom - edge)) / edge) * 10)
+  }
+  if (speed !== 0) {
+    const prevTop = st.scrollEl.scrollTop
+    st.scrollEl.scrollTop += speed
+    if (st.scrollEl.scrollTop !== prevTop) {
+      updateDragPosition(st.lastClientY)
+    }
+  }
+  autoScrollRaf = requestAnimationFrame(tickAutoScroll)
+}
+
+function onDragHandleDown(e, idx) {
+  const rows = catListRef.value?.children
+  if (!rows || !rows.length || !visibleCategories.value[idx]) return
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  const itemHeight = rows[0].getBoundingClientRect().height
+  if (!itemHeight) return
+
+  const scrollEl = catListRef.value?.closest('main') || null
+  dragState.value = {
+    pointerId: e.pointerId,
+    startIndex: idx,
+    targetIndex: idx,
+    startY: e.clientY,
+    lastClientY: e.clientY,
+    startScrollTop: scrollEl ? scrollEl.scrollTop : 0,
+    offsetY: 0,
+    itemHeight,
+    scrollEl
+  }
+  e.currentTarget.setPointerCapture?.(e.pointerId)
+  e.preventDefault()
+  stopAutoScroll()
+  if (scrollEl) autoScrollRaf = requestAnimationFrame(tickAutoScroll)
+}
+
+function onDragHandleMove(e) {
+  const st = dragState.value
+  if (!st || e.pointerId !== st.pointerId) return
+  updateDragPosition(e.clientY)
+}
+
 async function onDragHandleUp(e) {
   const st = dragState.value
   if (!st || e.pointerId !== st.pointerId) return
+  stopAutoScroll()
   const { startIndex, targetIndex } = st
   dragState.value = null
   if (targetIndex === startIndex) return
@@ -186,8 +230,17 @@ async function onDragHandleUp(e) {
 function onDragHandleCancel(e) {
   const st = dragState.value
   if (!st || e.pointerId !== st.pointerId) return
+  stopAutoScroll()
   dragState.value = null
 }
+
+function clearDragState() {
+  stopAutoScroll()
+  dragState.value = null
+}
+
+onDeactivated(clearDragState)
+onBeforeUnmount(clearDragState)
 
 // 拖动项跟随指针，其余项按目标位置让位
 function dragItemStyle(idx) {

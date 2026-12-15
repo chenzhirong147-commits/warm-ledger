@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, h, onMounted, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, h, onMounted, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ReceiptText, PieChart, PiggyBank, Settings, Plus } from 'lucide-vue-next'
 import HomeView from './HomeView.vue'
@@ -43,6 +43,18 @@ function resolveInitialTab() {
 }
 const activeTab = ref(resolveInitialTab()) // 'home' | 'stats' | 'budget' | 'settings'
 const currentView = computed(() => VIEW_MAP[activeTab.value] || HomeView)
+
+// 响应 KeepAlive 缓存期间通过快捷方式 ./#/?tab=xxx 再次进入，并清理 URL 残留 query
+watch(
+  () => route.query.tab,
+  (tab) => {
+    if (typeof tab === 'string' && TABS.includes(tab)) {
+      activeTab.value = tab
+      router.replace({ path: '/' })
+    }
+  },
+  { immediate: true }
+)
 
 // 首屏空闲时预取统计/预算/设置分包（含 ECharts），首次点开对应 Tab 无需再等待下载与解析
 function prefetchTabs() {
