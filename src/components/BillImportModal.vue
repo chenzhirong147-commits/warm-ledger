@@ -48,6 +48,9 @@ watch(
 )
 
 const dupCount = computed(() => items.value.filter((i) => i.isDuplicate).length)
+const similarCount = computed(
+  () => items.value.filter((i) => i.duplicateReason === 'similar').length
+)
 const newCount = computed(() => items.value.length - dupCount.value)
 const selectedItems = computed(() => items.value.filter((i) => i.selected))
 const selectedExpense = computed(() =>
@@ -89,6 +92,13 @@ function toggleSelectAllNew() {
   const allNewSelected = items.value.filter((i) => !i.isDuplicate).every((i) => i.selected)
   for (const item of items.value) {
     if (!item.isDuplicate) item.selected = !allNewSelected
+  }
+}
+
+// 一键勾选全部「疑似重复」——是否真重复交还用户决定
+function selectSimilarDuplicates() {
+  for (const item of items.value) {
+    if (item.duplicateReason === 'similar') item.selected = true
   }
 }
 
@@ -182,13 +192,22 @@ async function confirmImport() {
                 </button>
               </div>
 
-              <button
-                v-if="newCount > 0"
-                class="text-[11px] font-semibold text-[#D97757]"
-                @click="toggleSelectAllNew"
-              >
-                全选/取消新增
-              </button>
+              <div class="flex items-center gap-2">
+                <button
+                  v-if="similarCount > 0"
+                  class="text-[11px] font-semibold text-[#C7923E]"
+                  @click="selectSimilarDuplicates"
+                >
+                  勾选疑似重复（{{ similarCount }}）
+                </button>
+                <button
+                  v-if="newCount > 0"
+                  class="text-[11px] font-semibold text-[#D97757]"
+                  @click="toggleSelectAllNew"
+                >
+                  全选/取消新增
+                </button>
+              </div>
             </div>
           </div>
 
@@ -244,14 +263,21 @@ async function confirmImport() {
                       {{ categoryMap.get(item.categoryId)?.name || '未分类' }}
                     </button>
                     <span
-                      v-if="item.isDuplicate"
-                      class="px-1.5 py-0.2 rounded-md bg-[#FFF3DC] text-[#B97F24] text-[10px] font-medium shrink-0"
+                      v-if="item.duplicateReason === 'order_id'"
+                      class="px-1.5 py-0.5 rounded-md bg-[#FBE3E3] text-[#C45050] text-[10px] font-medium shrink-0"
+                    >
+                      单号重复
+                    </span>
+                    <span
+                      v-else-if="item.isDuplicate"
+                      class="px-1.5 py-0.5 rounded-md bg-[#FFF3DC] text-[#B97F24] text-[10px] font-medium shrink-0"
                     >
                       疑似重复
                     </span>
                   </div>
                   <div class="text-[11px] text-[#9A8B7E] truncate mt-0.5">
                     <span class="num-font">{{ item.date }}</span>
+                    <span v-if="item.txTime" class="num-font"> {{ item.txTime.slice(0, 5) }}</span>
                     <span v-if="item.note"> · {{ item.note }}</span>
                   </div>
                 </div>

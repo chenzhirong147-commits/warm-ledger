@@ -15,10 +15,17 @@ CREATE TABLE IF NOT EXISTS transactions (
   categoryId TEXT NOT NULL,
   date TEXT NOT NULL,
   note TEXT DEFAULT '',
-  createdAt INTEGER DEFAULT 0
+  createdAt INTEGER DEFAULT 0,
+  externalId TEXT DEFAULT '',
+  txTime TEXT DEFAULT '',
+  tags TEXT DEFAULT '[]',
+  accountId TEXT DEFAULT '',
+  toAccountId TEXT DEFAULT '',
+  receiptPath TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions (date);
 CREATE INDEX IF NOT EXISTS idx_tx_category ON transactions (categoryId);
+CREATE INDEX IF NOT EXISTS idx_tx_external_id ON transactions (externalId);
 CREATE TABLE IF NOT EXISTS categories (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -82,6 +89,7 @@ export function initSqlite() {
       try {
         const conn = await ensureConnection()
         await conn.execute(SCHEMA)
+        await ensureColumns(conn)
         await migrateFromDexieIfNeeded(conn)
       } catch (err) {
         // 重置缓存，允许下次调用重试，避免单次异常永久瘫痪
@@ -99,6 +107,26 @@ async function backend() {
   return connection
 }
 
+// 老库幂等热升级：PRAGMA 检测缺失列后 ALTER TABLE 补齐，已有数据 100% 保留
+const OPTIONAL_TX_COLUMNS = [
+  { name: 'externalId', ddl: 'TEXT DEFAULT \'\'' },
+  { name: 'txTime', ddl: 'TEXT DEFAULT \'\'' },
+  { name: 'tags', ddl: "TEXT DEFAULT '[]'" },
+  { name: 'accountId', ddl: 'TEXT DEFAULT \'\'' },
+  { name: 'toAccountId', ddl: 'TEXT DEFAULT \'\'' },
+  { name: 'receiptPath', ddl: 'TEXT DEFAULT \'\'' }
+]
+
+async function ensureColumns(conn) {
+  const info = await conn.query('PRAGMA table_info(transactions)')
+  const existing = new Set((info?.values || []).map((r) => r.name))
+  for (const col of OPTIONAL_TX_COLUMNS) {
+    if (!existing.has(col.name)) {
+      await conn.execute(`ALTER TABLE transactions ADD COLUMN ${col.name} ${col.ddl}`)
+    }
+  }
+}
+
 async function query(statement, values = []) {
   const conn = await backend()
   const res = await conn.query(statement, values)
@@ -113,6 +141,19 @@ async function run(statement, values = []) {
 
 // ===== 行映射：SQLite 行 → 业务对象 =====
 
+function parseTags(raw) {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'string' && raw) {
+    try {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) return parsed
+    } catch {
+      // 旧数据损坏时回退空数组
+    }
+  }
+  return []
+}
+
 function mapTx(r) {
   return {
     id: r.id,
@@ -121,7 +162,13 @@ function mapTx(r) {
     categoryId: r.categoryId,
     date: r.date,
     note: r.note || '',
-    createdAt: r.createdAt || 0
+    createdAt: r.createdAt || 0,
+    externalId: r.externalId || '',
+    txTime: r.txTime || '',
+    tags: parseTags(r.tags),
+    accountId: r.accountId || '',
+    toAccountId: r.toAccountId || '',
+    receiptPath: r.receiptPath || ''
   }
 }
 
@@ -143,11 +190,13 @@ function boolInt(v) {
   return v ? 1 : 0
 }
 
-/** 空值归一化：undefined/null 统一转 null，布尔转 0/1，避免桥接层类型错误 */
+/** 空值归一化：undefined/null 统一转默认值，布尔转 0/1，tags 数组转 JSON 字符串 */
 function normalizeValue(col, v) {
   if (col === 'enabled') return boolInt(v)
+  if (col === 'tags') return JSON.stringify(Array.isArray(v) ? v : [])
   if (v === undefined || v === null || v === '') {
-    if (col === 'note' || col === 'lastProcessedMonth' || col === 'categoryId') return ''
+    if (col === 'note' || col === 'lastProcessedMonth' || col === 'categoryId' ||
+        col === 'externalId' || col === 'txTime' || col === 'accountId' || col === 'toAccountId' || col === 'receiptPath') return ''
     if (col === 'icon' || col === 'color' || col === 'bg') {
       return col === 'icon' ? 'more' : col === 'color' ? '#D97757' : '#FCEEE8'
     }
@@ -168,7 +217,7 @@ export function buildSetItem(table, record, columns) {
   return { statement: sql, values }
 }
 
-export const TX_COLS = ['type', 'amount', 'categoryId', 'date', 'note', 'createdAt']
+export const TX_COLS = ['type', 'amount', 'categoryId', 'date', 'note', 'createdAt', 'externalId', 'txTime', 'tags', 'accountId', 'toAccountId', 'receiptPath']
 export const CAT_COLS = ['name', 'type', 'icon', 'color', 'bg', 'sortOrder']
 export const BUDGET_COLS = ['scope', 'categoryId', 'amount']
 export const TPL_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'sortOrder']

@@ -10,3 +10,14 @@ db.version(1).stores({
   templates: '++id, sortOrder',
   recurringRules: '++id, enabled, dayOfMonth'
 })
+
+// v2：新增 externalId（微信/支付宝交易单号）索引，用于导入精准去重
+db.version(2)
+  .stores({
+    transactions: '++id, type, categoryId, date, createdAt, externalId',
+    categories: 'id, type, sortOrder',
+    budgets: 'id, scope, categoryId',
+    templates: '++id, sortOrder',
+    recurringRules: '++id, enabled, dayOfMonth'
+  })
+  .upgrade(() => {})

@@ -152,7 +152,9 @@ export function useLedger() {
       categoryId: item.categoryId,
       date: item.date || getTodayStr(),
       note: (item.note || '').trim().slice(0, 100),
-      createdAt: baseTime - idx
+      createdAt: item.createdAt || baseTime - idx,
+      externalId: typeof item.externalId === 'string' ? item.externalId : '',
+      txTime: typeof item.txTime === 'string' ? item.txTime : ''
     }))
     await storage.bulkAddTransactions(records)
     await reloadTransactions()

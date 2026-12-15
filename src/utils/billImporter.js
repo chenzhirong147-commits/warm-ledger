@@ -167,9 +167,95 @@ function normalizeText(str) {
     .trim()
 }
 
+function pad2(n) {
+  return String(n).padStart(2, '0')
+}
+
+/**
+ * 从原始单元格提取精确到秒的交易时间 HH:mm:ss
+ * 兼容：字符串（2026-12-15 08:15:32）、Date 对象、Excel 序列号小数部分（导出供烟雾测试）
+ */
+export function extractTimePart(raw) {
+  if (raw == null || raw === '') return ''
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    return `${pad2(raw.getHours())}:${pad2(raw.getMinutes())}:${pad2(raw.getSeconds())}`
+  }
+  if (typeof raw === 'number' && raw > 25000 && raw < 70000) {
+    const frac = raw - Math.floor(raw)
+    if (frac <= 0) return ''
+    const totalSec = Math.round(frac * 86400) % 86400
+    const h = Math.floor(totalSec / 3600)
+    const m = Math.floor((totalSec % 3600) / 60)
+    const s = totalSec % 60
+    return `${pad2(h)}:${pad2(m)}:${pad2(s)}`
+  }
+  const match = String(raw).match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/)
+  if (match) {
+    return `${pad2(match[1])}:${pad2(match[2])}:${pad2(Number(match[3] || 0))}`
+  }
+  return ''
+}
+
 function buildFingerprint(date, type, amount, note) {
   const normNote = normalizeText(note).toLowerCase().slice(0, 30)
   return `${date}|${type}|${Number(amount).toFixed(2)}|${normNote}`
+}
+
+/**
+ * 创建导入去重判定器（导出供烟雾测试）
+ * 一级：交易单号 externalId 精确匹配（100% 确定重复）
+ * 二级：指纹频次抵消 —— 本地已有 N 笔同指纹仅抵消 N 笔，第 N+1 笔起视为新账单
+ *（不再用 Set 误杀同一文件内同日同额的真实多笔消费）
+ */
+export function createImportDedupeState(existingTransactions) {
+  const existingExternalIds = new Set(
+    (existingTransactions || []).map((tx) => tx.externalId).filter(Boolean)
+  )
+  const existingTimeFpMap = new Map() // date|type|amount|note|txTime（双方均有精确时间时优先匹配）
+  const existingNoTimeBaseMap = new Map() // 本地无精确时间的同指纹账单（供带时间的导入行抵消）
+  const existingAnyBaseMap = new Map() // 全量同指纹计数（供无时间的导入行抵消）
+  for (const tx of existingTransactions || []) {
+    const baseFp = buildFingerprint(tx.date, tx.type, tx.amount, tx.note)
+    existingAnyBaseMap.set(baseFp, (existingAnyBaseMap.get(baseFp) || 0) + 1)
+    if (tx.txTime) {
+      const timeFp = `${baseFp}|${tx.txTime}`
+      existingTimeFpMap.set(timeFp, (existingTimeFpMap.get(timeFp) || 0) + 1)
+    } else {
+      existingNoTimeBaseMap.set(baseFp, (existingNoTimeBaseMap.get(baseFp) || 0) + 1)
+    }
+  }
+  const batchExternalIds = new Set()
+
+  return {
+    /** 判定一行是否重复并完成频次抵消，返回 'order_id' | 'similar' | '' */
+    judge({ date, type, amount, note, externalId, txTime }) {
+      let duplicateReason = ''
+      if (externalId && (existingExternalIds.has(externalId) || batchExternalIds.has(externalId))) {
+        duplicateReason = 'order_id'
+      } else if (txTime) {
+        // 带精确时间：优先精确时间匹配，其次仅与本地「无时间」记录模糊抵消；
+        // 本地记录时间不匹配时不再误判疑似重复
+        const baseFp = buildFingerprint(date, type, amount, note)
+        const timeFp = `${baseFp}|${txTime}`
+        if ((existingTimeFpMap.get(timeFp) || 0) > 0) {
+          existingTimeFpMap.set(timeFp, existingTimeFpMap.get(timeFp) - 1)
+          duplicateReason = 'similar'
+        } else if ((existingNoTimeBaseMap.get(baseFp) || 0) > 0) {
+          existingNoTimeBaseMap.set(baseFp, existingNoTimeBaseMap.get(baseFp) - 1)
+          duplicateReason = 'similar'
+        }
+      } else {
+        // 无精确时间：与本地任意同指纹记录频次抵消
+        const baseFp = buildFingerprint(date, type, amount, note)
+        if ((existingAnyBaseMap.get(baseFp) || 0) > 0) {
+          existingAnyBaseMap.set(baseFp, existingAnyBaseMap.get(baseFp) - 1)
+          duplicateReason = 'similar'
+        }
+      }
+      if (externalId) batchExternalIds.add(externalId)
+      return duplicateReason
+    }
+  }
 }
 
 function matchCategory(type, rawCategory, textToSearch, categories) {
@@ -283,16 +369,21 @@ export async function parseBillFile(file, existingTransactions, categories) {
   const colProduct = findCol(headers, [/^商品说明$/, /^商品$/, /^摘要$/])
   const colNote = findCol(headers, [/^备注$/, /^说明$/, /^note$/i])
   const colStatus = findCol(headers, [/^当前状态$/, /^交易状态$/, /^状态$/])
+  const colExternalId = findCol(headers, [
+    /^交易单号$/,
+    /^交易订单号$/,
+    /^商户订单号$/,
+    /^商户单号$/,
+    /^订单号$/,
+    /^流水号$/
+  ])
 
   if (colDate === -1 || colAmount === -1) {
     throw new Error('表头缺少必需的“日期”或“金额”列')
   }
 
-  // 构建本地已有账单的去重指纹集合
-  const existingFingerprints = new Set(
-    existingTransactions.map((tx) => buildFingerprint(tx.date, tx.type, tx.amount, tx.note))
-  )
-  const batchFingerprints = new Set()
+  // ===== 两级精准去重判定器（同文件内同日同额的真实多笔不再被误杀） =====
+  const dedupe = createImportDedupeState(existingTransactions)
 
   const items = []
   let skippedNonCashflow = 0
@@ -351,20 +442,25 @@ export async function parseBillFile(file, existingTransactions, categories) {
     const note = dedupPieces.join(' · ').slice(0, 50)
 
     const categoryId = matchCategory(type, rawCat, `${counterparty} ${product} ${noteCell}`, categories)
-    const fp = buildFingerprint(date, type, amount, note)
-    const isDuplicate = existingFingerprints.has(fp) || batchFingerprints.has(fp)
-    batchFingerprints.add(fp)
+
+    // 提取交易单号与精确交易时间，判定重复等级
+    const externalId = colExternalId !== -1 ? normalizeText(r[colExternalId]) : ''
+    const txTime = extractTimePart(r[colDate])
+    const duplicateReason = dedupe.judge({ date, type, amount, note, externalId, txTime })
 
     items.push({
-      uid: `imp_${i}_${fp}`,
+      uid: `imp_${i}`,
       date,
       type,
       amount,
       categoryId,
       note,
+      externalId,
+      txTime,
       rawCategory: rawCat,
-      isDuplicate,
-      selected: !isDuplicate
+      duplicateReason,
+      isDuplicate: Boolean(duplicateReason),
+      selected: !duplicateReason
     })
   }
 

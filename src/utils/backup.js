@@ -53,9 +53,52 @@ export async function exportJsonBackup() {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 const MONTH_RE = /^\d{4}-\d{2}$/
 
+function pad2(n) {
+  return String(n).padStart(2, '0')
+}
+
+/** 归一化交易时间为 HH:mm:ss，无效值返回空串 */
+function normalizeTxTime(raw) {
+  const match = String(raw ?? '').match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/)
+  if (!match) return ''
+  return `${pad2(match[1])}:${pad2(match[2])}:${pad2(Number(match[3] || 0))}`
+}
+
 function txFingerprint(tx) {
   const note = String(tx.note || '').trim().toLowerCase().slice(0, 40)
   return `${tx.date}|${tx.type}|${Number(tx.amount).toFixed(2)}|${tx.categoryId}|${note}`
+}
+
+/**
+ * JSON 合并导入的两级去重（导出供烟雾测试）
+ * 一级：交易单号 externalId 精确匹配；二级：指纹频次抵消
+ * 本地已有 N 笔同指纹仅抵消 N 笔，备份里多出的同日同额账单正常补入
+ */
+export function mergeDedupeTransactions(existingTxs, incomingTxs) {
+  const existingExternalIds = new Set((existingTxs || []).map((t) => t.externalId).filter(Boolean))
+  const fpCountMap = new Map()
+  for (const t of existingTxs || []) {
+    const fp = txFingerprint(t)
+    fpCountMap.set(fp, (fpCountMap.get(fp) || 0) + 1)
+  }
+  const toAdd = []
+  let skipped = 0
+  for (const tx of incomingTxs || []) {
+    if (tx.externalId && existingExternalIds.has(tx.externalId)) {
+      skipped++
+      continue
+    }
+    const fp = txFingerprint(tx)
+    const count = fpCountMap.get(fp) || 0
+    if (count > 0) {
+      fpCountMap.set(fp, count - 1)
+      skipped++
+    } else {
+      const { id, ...withoutId } = tx
+      toAdd.push(withoutId)
+    }
+  }
+  return { toAdd, skipped }
 }
 
 function sanitizeBackupData(raw) {
@@ -84,7 +127,9 @@ function sanitizeBackupData(raw) {
         categoryId: typeof tx.categoryId === 'string' ? tx.categoryId : 'exp_other',
         date: tx.date,
         note: typeof tx.note === 'string' ? tx.note.trim().slice(0, 100) : '',
-        createdAt: Number.isFinite(Number(tx.createdAt)) ? Number(tx.createdAt) : Date.now()
+        createdAt: Number.isFinite(Number(tx.createdAt)) ? Number(tx.createdAt) : Date.now(),
+        externalId: typeof tx.externalId === 'string' ? tx.externalId.trim().slice(0, 64) : '',
+        txTime: normalizeTxTime(tx.txTime)
       }
       if (Number.isInteger(tx.id) && tx.id > 0) clean.id = tx.id
       return clean
@@ -205,19 +250,9 @@ export async function importJsonBackup(file, mode = 'merge') {
     .map(({ id, ...rest }) => rest)
   if (newRules.length) await storage.bulkAddRecurringRules(newRules)
 
-  const fpSet = new Set(existingTxs.map(txFingerprint))
-  const toAdd = []
-  for (const tx of transactions) {
-    const fp = txFingerprint(tx)
-    if (fpSet.has(fp)) {
-      skipped++
-    } else {
-      fpSet.add(fp)
-      const { id, ...withoutId } = tx
-      toAdd.push(withoutId)
-      added++
-    }
-  }
+  const { toAdd, skipped: dedupeSkipped } = mergeDedupeTransactions(existingTxs, transactions)
+  added = toAdd.length
+  skipped = dedupeSkipped
   if (toAdd.length) await storage.bulkAddTransactions(toAdd)
 
   return {
