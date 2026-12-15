@@ -17,6 +17,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    # secrets 不能直接用于 if 条件，先映射到 job 级 env 供下方步骤判断
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+
     steps:
       - name: Checkout 代码
         uses: actions/checkout@v4
@@ -51,14 +55,18 @@ jobs:
       # 同步产出正式签名 APK；未配置时自动跳过
       - name: 编译签名 Release APK（可选）
         id: release
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        if: ${{ env.KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/warm-ledger.keystore
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/warm-ledger.keystore
           cat > android/key.properties <<EOF
           storeFile=warm-ledger.keystore
-          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
-          keyAlias=${{ secrets.KEY_ALIAS }}
-          keyPassword=${{ secrets.KEY_PASSWORD }}
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
           EOF
           cd android
           ./gradlew assembleRelease --no-daemon
