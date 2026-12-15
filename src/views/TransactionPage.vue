@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Delete, Calendar, Trash2, Sparkles } from 'lucide-vue-next'
+import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
@@ -35,12 +35,24 @@ const date = ref(getTodayStr())
 const note = ref('')
 const expr = ref('0')
 const datePickerOpen = ref(false)
+const isKeypadOpen = ref(false)
 const isNoteFocused = ref(false)
 const noteInputEl = ref(null)
 
 function dismissNoteKeyboard() {
   noteInputEl.value?.blur()
   isNoteFocused.value = false
+}
+
+function selectCategory(id) {
+  categoryId.value = id
+  dismissNoteKeyboard()
+  isKeypadOpen.value = true
+}
+
+function closeKeypad() {
+  dismissNoteKeyboard()
+  isKeypadOpen.value = false
 }
 
 const dateButtonLabel = computed(() => {
@@ -60,23 +72,26 @@ const currentCategories = computed(() =>
 
 const noteSuggestions = computed(() => getFrequentNotes(categoryId.value, 6))
 
-// 新增模式：初始化表单，支持 ?date=YYYY-MM-DD 预置日期
+// 新增模式：初始化表单，支持 ?date=YYYY-MM-DD 预置日期；计算器默认收起，点击分类项目后再打开
 function initNewForm() {
   type.value = 'expense'
-  categoryId.value = expenseCategories.value[0]?.id || ''
+  categoryId.value = ''
   const preset = typeof route.query.date === 'string' ? route.query.date : ''
   date.value = /^\d{4}-\d{2}-\d{2}$/.test(preset) ? preset : getTodayStr()
   note.value = ''
   expr.value = '0'
+  isKeypadOpen.value = false
+  isNoteFocused.value = false
 }
 
-// 编辑模式：把账单数据回填到表单
+// 编辑模式：把账单数据回填到表单，并直接展开计算器方便修改
 function fillFromTx(tx) {
   type.value = tx.type
   categoryId.value = tx.categoryId
   date.value = tx.date
   note.value = tx.note || ''
   expr.value = String(Number(tx.amount))
+  isKeypadOpen.value = true
 }
 
 let isDeleting = false
@@ -102,13 +117,6 @@ watch(
   { immediate: true }
 )
 
-// 直接打开 /add 时分类可能尚未从 IndexedDB 载入，载入后按当前收支类型补选默认分类
-watch(currentCategories, (list) => {
-  if (!isEdit.value && !categoryId.value && list.length) {
-    categoryId.value = list[0].id
-  }
-})
-
 // 编辑目标不存在时回到首页（主动删除触发的不误报）
 watch([initialized, editingTx], ([ready, tx]) => {
   if (isDeleting) return
@@ -121,8 +129,12 @@ watch([initialized, editingTx], ([ready, tx]) => {
 function switchType(nextType) {
   if (type.value === nextType) return
   type.value = nextType
-  const list = nextType === 'expense' ? expenseCategories.value : incomeCategories.value
-  categoryId.value = list[0]?.id || ''
+  if (isEdit.value || isKeypadOpen.value) {
+    const list = nextType === 'expense' ? expenseCategories.value : incomeCategories.value
+    categoryId.value = list[0]?.id || ''
+  } else {
+    categoryId.value = ''
+  }
 }
 
 function applyTemplate(tpl) {
@@ -130,6 +142,8 @@ function applyTemplate(tpl) {
   categoryId.value = tpl.categoryId
   expr.value = String(Number(tpl.amount))
   note.value = tpl.note || tpl.name
+  dismissNoteKeyboard()
+  isKeypadOpen.value = true
   showToast(`已套用模板：${tpl.name}`)
 }
 
@@ -339,7 +353,7 @@ async function handleDelete() {
               ? 'bg-[#F3E9DC]/90 ring-1.5 ring-[#D97757]/50'
               : 'hover:bg-[#F3ECE2]/60'
           "
-          @click="categoryId = cat.id"
+          @click="selectCategory(cat.id)"
         >
           <CategoryIcon
             :icon="cat.icon"
@@ -361,114 +375,137 @@ async function handleDelete() {
       </div>
     </div>
 
-    <!-- 金额显示 + 日期备注栏 -->
-    <div class="bg-[#FFFDF9] border-t border-[#EFE6DA] px-4 pt-3 pb-2.5">
-      <div class="flex items-baseline justify-between mb-2.5">
-        <span class="text-xs font-medium text-[#8C7E72]">
-          {{ type === 'expense' ? '支出金额' : '收入金额' }}
-        </span>
+    <!-- 未选择分类时的底部轻提示 -->
+    <div
+      v-if="!isKeypadOpen"
+      class="shrink-0 px-4 py-3 border-t border-[#EFE6DA]/80 bg-[#FFFDF9]/85 text-center text-xs text-[#A09183]"
+    >
+      点击上方分类项目或快捷模板，开始输入金额
+    </div>
+
+    <!-- 金额显示 + 日期备注栏 + 内置计算器（点击分类项目或模板后展开） -->
+    <Transition name="keypad-slide">
+      <div v-if="isKeypadOpen" class="shrink-0">
+        <!-- 金额显示 + 日期备注栏 -->
+        <div class="bg-[#FFFDF9] border-t border-[#EFE6DA] px-4 pt-3 pb-2.5">
+          <div class="flex items-center justify-between mb-2.5 gap-2">
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                class="w-6 h-6 rounded-full bg-[#F5EFE6] text-[#8C7E72] flex items-center justify-center active:scale-95 transition"
+                aria-label="收起计算器"
+                @click="closeKeypad"
+              >
+                <ChevronDown :size="15" />
+              </button>
+              <span class="text-xs font-medium text-[#8C7E72]">
+                {{ type === 'expense' ? '支出金额' : '收入金额' }}
+              </span>
+            </div>
+            <div
+              class="text-3xl font-bold tracking-tight num-font truncate max-w-[70%]"
+              :class="type === 'expense' ? 'text-[#D95D5D]' : 'text-[#529471]'"
+            >
+              <span class="text-lg mr-0.5 font-semibold">¥</span>{{ expr }}
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs font-medium text-[#5B4F45] shrink-0 active:scale-95 transition"
+              @click="datePickerOpen = true"
+            >
+              <Calendar :size="13" class="text-[#D97757]" />
+              <span class="num-font">{{ dateButtonLabel }}</span>
+            </button>
+
+            <input
+              ref="noteInputEl"
+              v-model="note"
+              type="text"
+              maxlength="40"
+              placeholder="写点备注（如：和朋友聚餐）..."
+              class="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757]"
+              @focus="isNoteFocused = true"
+              @blur="isNoteFocused = false"
+              @keyup.enter="dismissNoteKeyboard"
+            />
+
+            <button
+              v-if="isNoteFocused"
+              type="button"
+              class="px-2.5 py-1.5 rounded-xl bg-[#D97757] text-white text-xs font-semibold shrink-0 active:scale-95"
+              @mousedown.prevent="dismissNoteKeyboard"
+            >
+              收起
+            </button>
+          </div>
+
+          <!-- 常用备注一键联想 -->
+          <div
+            v-if="noteSuggestions.length"
+            class="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+          >
+            <span class="text-[10px] text-[#A09183] shrink-0">常用备注</span>
+            <button
+              v-for="s in noteSuggestions"
+              :key="s"
+              type="button"
+              class="shrink-0 px-2.5 py-0.5 rounded-full text-[11px] transition active:scale-95"
+              :class="
+                note === s
+                  ? 'bg-[#D97757] text-white'
+                  : 'bg-[#F5EFE6] text-[#6B5D52] hover:bg-[#ECE2D5]'
+              "
+              @click="note = s"
+            >
+              {{ s }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 内置计算器数字键盘（输入备注时自动收起，避免与手机系统输入法抢占屏幕） -->
         <div
-          class="text-3xl font-bold tracking-tight num-font truncate max-w-[75%]"
-          :class="type === 'expense' ? 'text-[#D95D5D]' : 'text-[#529471]'"
+          v-show="!isNoteFocused"
+          class="bg-[#F5EFE6] p-2.5 grid grid-cols-4 gap-2 select-none"
         >
-          <span class="text-lg mr-0.5 font-semibold">¥</span>{{ expr }}
+          <button class="calc-key" @click="pressDigit('7')">7</button>
+          <button class="calc-key" @click="pressDigit('8')">8</button>
+          <button class="calc-key" @click="pressDigit('9')">9</button>
+          <button class="calc-key-fn" @click="pressBackspace" aria-label="退格">
+            <Delete :size="20" />
+          </button>
+
+          <button class="calc-key" @click="pressDigit('4')">4</button>
+          <button class="calc-key" @click="pressDigit('5')">5</button>
+          <button class="calc-key" @click="pressDigit('6')">6</button>
+          <button class="calc-key-fn text-xl font-medium" @click="pressOperator('+')">+</button>
+
+          <button class="calc-key" @click="pressDigit('1')">1</button>
+          <button class="calc-key" @click="pressDigit('2')">2</button>
+          <button class="calc-key" @click="pressDigit('3')">3</button>
+          <button class="calc-key-fn text-xl font-medium" @click="pressOperator('-')">−</button>
+
+          <button class="calc-key" @click="pressDot">.</button>
+          <button class="calc-key" @click="pressDigit('0')">0</button>
+          <button class="calc-key-fn text-sm font-medium" @click="pressClear">清空</button>
+          <button
+            class="h-12 rounded-2xl font-semibold text-white text-base shadow-sm active:scale-95 transition flex items-center justify-center"
+            :class="
+              hasOperator
+                ? 'bg-[#C7923E]'
+                : type === 'expense'
+                  ? 'bg-[#D97757]'
+                  : 'bg-[#529471]'
+            "
+            @click="pressSubmit"
+          >
+            {{ hasOperator ? '=' : '完成' }}
+          </button>
         </div>
       </div>
-
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
-          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs font-medium text-[#5B4F45] shrink-0 active:scale-95 transition"
-          @click="datePickerOpen = true"
-        >
-          <Calendar :size="13" class="text-[#D97757]" />
-          <span class="num-font">{{ dateButtonLabel }}</span>
-        </button>
-
-        <input
-          ref="noteInputEl"
-          v-model="note"
-          type="text"
-          maxlength="40"
-          placeholder="写点备注（如：和朋友聚餐）..."
-          class="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757]"
-          @focus="isNoteFocused = true"
-          @blur="isNoteFocused = false"
-          @keyup.enter="dismissNoteKeyboard"
-        />
-
-        <button
-          v-if="isNoteFocused"
-          type="button"
-          class="px-2.5 py-1.5 rounded-xl bg-[#D97757] text-white text-xs font-semibold shrink-0 active:scale-95"
-          @mousedown.prevent="dismissNoteKeyboard"
-        >
-          收起
-        </button>
-      </div>
-
-      <!-- 常用备注一键联想 -->
-      <div
-        v-if="noteSuggestions.length"
-        class="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
-      >
-        <span class="text-[10px] text-[#A09183] shrink-0">常用备注</span>
-        <button
-          v-for="s in noteSuggestions"
-          :key="s"
-          type="button"
-          class="shrink-0 px-2.5 py-0.5 rounded-full text-[11px] transition active:scale-95"
-          :class="
-            note === s
-              ? 'bg-[#D97757] text-white'
-              : 'bg-[#F5EFE6] text-[#6B5D52] hover:bg-[#ECE2D5]'
-          "
-          @click="note = s"
-        >
-          {{ s }}
-        </button>
-      </div>
-    </div>
-
-    <!-- 内置计算器数字键盘（输入备注时自动收起，避免与手机系统输入法抢占屏幕） -->
-    <div
-      v-show="!isNoteFocused"
-      class="shrink-0 bg-[#F5EFE6] p-2.5 grid grid-cols-4 gap-2 select-none"
-    >
-      <button class="calc-key" @click="pressDigit('7')">7</button>
-      <button class="calc-key" @click="pressDigit('8')">8</button>
-      <button class="calc-key" @click="pressDigit('9')">9</button>
-      <button class="calc-key-fn" @click="pressBackspace" aria-label="退格">
-        <Delete :size="20" />
-      </button>
-
-      <button class="calc-key" @click="pressDigit('4')">4</button>
-      <button class="calc-key" @click="pressDigit('5')">5</button>
-      <button class="calc-key" @click="pressDigit('6')">6</button>
-      <button class="calc-key-fn text-xl font-medium" @click="pressOperator('+')">+</button>
-
-      <button class="calc-key" @click="pressDigit('1')">1</button>
-      <button class="calc-key" @click="pressDigit('2')">2</button>
-      <button class="calc-key" @click="pressDigit('3')">3</button>
-      <button class="calc-key-fn text-xl font-medium" @click="pressOperator('-')">−</button>
-
-      <button class="calc-key" @click="pressDot">.</button>
-      <button class="calc-key" @click="pressDigit('0')">0</button>
-      <button class="calc-key-fn text-sm font-medium" @click="pressClear">清空</button>
-      <button
-        class="h-12 rounded-2xl font-semibold text-white text-base shadow-sm active:scale-95 transition flex items-center justify-center"
-        :class="
-          hasOperator
-            ? 'bg-[#C7923E]'
-            : type === 'expense'
-              ? 'bg-[#D97757]'
-              : 'bg-[#529471]'
-        "
-        @click="pressSubmit"
-      >
-        {{ hasOperator ? '=' : '完成' }}
-      </button>
-    </div>
+    </Transition>
 
     <DatePickerModal
       :open="datePickerOpen"
@@ -518,5 +555,15 @@ async function handleDelete() {
   transform: translateY(1px) scale(0.97);
   box-shadow: 0 0 0 #dcd0c0;
   background-color: #e2d6c7;
+}
+
+.keypad-slide-enter-active,
+.keypad-slide-leave-active {
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+.keypad-slide-enter-from,
+.keypad-slide-leave-to {
+  transform: translateY(18px);
+  opacity: 0;
 }
 </style>
