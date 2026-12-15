@@ -4,6 +4,7 @@ node_modules/
 # 构建产物
 dist/
 *.zip
+*.apk
 
 # Capacitor Android 构建中间产物
 android/.gradle/
