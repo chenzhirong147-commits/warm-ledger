@@ -1,0 +1,1162 @@
+<script setup>
+import { ref, computed } from 'vue'
+import {
+  Plus,
+  GripVertical,
+  Trash2,
+  Pencil,
+  Download,
+  Upload,
+  FileSpreadsheet,
+  Sparkles,
+  Bell,
+  Zap,
+  Tag,
+  Database,
+  ChevronDown,
+  CalendarDays,
+  X,
+  FileUp,
+  Lock,
+  KeyRound
+} from 'lucide-vue-next'
+import CategoryIcon from '../components/CategoryIcon.vue'
+import CategoryPickerModal from '../components/CategoryPickerModal.vue'
+import BillImportModal from '../components/BillImportModal.vue'
+import PrivacyLockModal from '../components/PrivacyLockModal.vue'
+import { ICON_OPTIONS, COLOR_PRESETS } from '../constants/icons'
+import { useLedger, showToast } from '../composables/useLedger'
+import { usePrivacyLock } from '../composables/usePrivacyLock'
+import { exportJsonBackup, importJsonBackup, exportCsvBills, getLastBackupAt } from '../utils/backup'
+import { parseBillFile } from '../utils/billImporter'
+import { formatMoney } from '../utils/format'
+
+const {
+  transactions,
+  categories,
+  expenseCategories,
+  incomeCategories,
+  categoryMap,
+  templates,
+  recurringRules,
+  reloadAll,
+  saveCategory,
+  reorderCategories,
+  deleteCategory,
+  saveTemplate,
+  deleteTemplate,
+  saveRecurringRule,
+  deleteRecurringRule,
+  seedDemoData,
+  clearAllTransactions
+} = useLedger()
+
+const {
+  enabled: lockEnabled,
+  autoLockMinutes,
+  setAutoLockMinutes,
+  lockNow
+} = usePrivacyLock()
+
+const lockModalOpen = ref(false)
+const lockModalMode = ref('setup') // 'setup' | 'change' | 'disable'
+
+function openLockSetup() {
+  lockModalMode.value = 'setup'
+  lockModalOpen.value = true
+}
+
+function openLockChange() {
+  lockModalMode.value = 'change'
+  lockModalOpen.value = true
+}
+
+function openLockDisable() {
+  lockModalMode.value = 'disable'
+  lockModalOpen.value = true
+}
+
+const activeSection = ref('categories') // 'categories' | 'automation' | 'data'
+
+// 分类管理状态
+const catTab = ref('expense')
+const showCatForm = ref(false)
+const catForm = ref({
+  id: '',
+  name: '',
+  type: 'expense',
+  icon: 'utensils',
+  color: '#D97757',
+  bg: '#FCEEE8'
+})
+
+const visibleCategories = computed(() =>
+  catTab.value === 'expense' ? expenseCategories.value : incomeCategories.value
+)
+
+function openNewCat() {
+  catForm.value = {
+    id: '',
+    name: '',
+    type: catTab.value,
+    icon: 'utensils',
+    color: COLOR_PRESETS[0].color,
+    bg: COLOR_PRESETS[0].bg
+  }
+  showCatForm.value = true
+}
+
+function openEditCat(cat) {
+  catForm.value = { ...cat }
+  showCatForm.value = true
+}
+
+async function submitCat() {
+  if (!catForm.value.name.trim()) {
+    showToast('请输入分类名称')
+    return
+  }
+  await saveCategory(catForm.value)
+  showCatForm.value = false
+  showToast('分类已保存')
+}
+
+async function removeCat(id) {
+  try {
+    await deleteCategory(id)
+    showToast('分类已删除')
+  } catch (err) {
+    showToast(err.message || '删除失败')
+  }
+}
+
+// ===== 分类列表拖拽排序（Pointer Events，兼容触屏与鼠标）=====
+const catListRef = ref(null)
+const dragState = ref(null) // { pointerId, startIndex, targetIndex, startY, offsetY, itemHeight }
+
+function onDragHandleDown(e, idx) {
+  const rows = catListRef.value?.children
+  if (!rows || !rows.length || !visibleCategories.value[idx]) return
+  // 仅响应主按键（鼠标）
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  // 以首行实测高度作为行步长，避免写死行高
+  const itemHeight = rows[0].getBoundingClientRect().height
+  if (!itemHeight) return
+
+  dragState.value = {
+    pointerId: e.pointerId,
+    startIndex: idx,
+    targetIndex: idx,
+    startY: e.clientY,
+    offsetY: 0,
+    itemHeight
+  }
+  e.currentTarget.setPointerCapture?.(e.pointerId)
+  e.preventDefault()
+}
+
+function onDragHandleMove(e) {
+  const st = dragState.value
+  if (!st || e.pointerId !== st.pointerId) return
+  const total = visibleCategories.value.length
+  // 限制位移，拖动项不会越出列表上下边界
+  const minOffset = -st.startIndex * st.itemHeight
+  const maxOffset = (total - 1 - st.startIndex) * st.itemHeight
+  const offset = Math.min(maxOffset, Math.max(minOffset, e.clientY - st.startY))
+  st.offsetY = offset
+  st.targetIndex = Math.min(
+    total - 1,
+    Math.max(0, st.startIndex + Math.round(offset / st.itemHeight))
+  )
+}
+
+async function onDragHandleUp(e) {
+  const st = dragState.value
+  if (!st || e.pointerId !== st.pointerId) return
+  const { startIndex, targetIndex } = st
+  dragState.value = null
+  if (targetIndex === startIndex) return
+
+  const ordered = [...visibleCategories.value]
+  const [moved] = ordered.splice(startIndex, 1)
+  ordered.splice(targetIndex, 0, moved)
+  await reorderCategories(ordered.map((c) => c.id))
+}
+
+function onDragHandleCancel(e) {
+  const st = dragState.value
+  if (!st || e.pointerId !== st.pointerId) return
+  dragState.value = null
+}
+
+// 拖动项跟随指针，其余项按目标位置让位
+function dragItemStyle(idx) {
+  const st = dragState.value
+  if (!st) return null
+  if (idx === st.startIndex) {
+    return { transform: `translateY(${st.offsetY}px)`, transition: 'none' }
+  }
+  let shift = 0
+  if (st.targetIndex > st.startIndex && idx > st.startIndex && idx <= st.targetIndex) {
+    shift = -st.itemHeight
+  } else if (st.targetIndex < st.startIndex && idx >= st.targetIndex && idx < st.startIndex) {
+    shift = st.itemHeight
+  }
+  return shift ? { transform: `translateY(${shift}px)` } : null
+}
+
+// 分类选择弹窗（供周期账单与快捷模板共用，替代原生 select）
+const catPickerOpen = ref(false)
+const catPickerTarget = ref('rule') // 'rule' | 'tpl'
+const dayGridOpen = ref(false)
+
+const catPickerList = computed(() => {
+  const t = catPickerTarget.value === 'rule' ? ruleForm.value.type : tplForm.value.type
+  return t === 'expense' ? expenseCategories.value : incomeCategories.value
+})
+
+const catPickerValue = computed(() =>
+  catPickerTarget.value === 'rule' ? ruleForm.value.categoryId : tplForm.value.categoryId
+)
+
+function openCatPicker(target) {
+  catPickerTarget.value = target
+  catPickerOpen.value = true
+}
+
+function onCatPicked(id) {
+  if (catPickerTarget.value === 'rule') {
+    ruleForm.value.categoryId = id
+  } else {
+    tplForm.value.categoryId = id
+  }
+}
+
+function setRuleType(nextType) {
+  ruleForm.value.type = nextType
+  ruleForm.value.categoryId =
+    (nextType === 'expense' ? expenseCategories.value[0]?.id : incomeCategories.value[0]?.id) || ''
+}
+
+function setTplType(nextType) {
+  tplForm.value.type = nextType
+  tplForm.value.categoryId =
+    (nextType === 'expense' ? expenseCategories.value[0]?.id : incomeCategories.value[0]?.id) || ''
+}
+
+// 快捷模板表单
+const showTplForm = ref(false)
+const tplForm = ref({
+  name: '',
+  type: 'expense',
+  amount: '',
+  categoryId: 'exp_food',
+  note: ''
+})
+
+function openNewTpl() {
+  tplForm.value = {
+    name: '',
+    type: 'expense',
+    amount: '',
+    categoryId: expenseCategories.value[0]?.id || '',
+    note: ''
+  }
+  showTplForm.value = true
+}
+
+async function submitTpl() {
+  if (!tplForm.value.name.trim() || Number(tplForm.value.amount) <= 0) {
+    showToast('请填写模板名称与大于 0 的金额')
+    return
+  }
+  await saveTemplate(tplForm.value)
+  showTplForm.value = false
+  showToast('快捷模板已添加')
+}
+
+// 周期账单表单
+const showRuleForm = ref(false)
+const ruleForm = ref({
+  name: '',
+  type: 'expense',
+  amount: '',
+  categoryId: 'exp_home',
+  dayOfMonth: 1,
+  note: ''
+})
+
+function openNewRule() {
+  ruleForm.value = {
+    name: '',
+    type: 'expense',
+    amount: '',
+    categoryId: expenseCategories.value[0]?.id || '',
+    dayOfMonth: 1,
+    note: ''
+  }
+  showRuleForm.value = true
+}
+
+async function submitRule() {
+  if (!ruleForm.value.name.trim() || Number(ruleForm.value.amount) <= 0) {
+    showToast('请填写周期账单名称与金额')
+    return
+  }
+  await saveRecurringRule(ruleForm.value)
+  showRuleForm.value = false
+  showToast('周期提醒规则已添加')
+}
+
+async function toggleRule(rule) {
+  await saveRecurringRule({ ...rule, enabled: !rule.enabled })
+  showToast(rule.enabled ? '已暂停提醒' : '已开启提醒')
+}
+
+// 导入 JSON 备份（支持合并去重 / 全量覆盖）
+const fileInputEl = ref(null)
+const jsonImportMode = ref('merge') // 'merge' | 'overwrite'
+const lastBackupLabel = ref(formatBackupTime(getLastBackupAt()))
+
+function formatBackupTime(ts) {
+  if (!ts) return '尚未备份'
+  const d = new Date(ts)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `上次备份 ${y}-${m}-${day}`
+}
+
+// 导入微信/支付宝/通用 CSV/XLSX 账单
+const billFileInputEl = ref(null)
+const billImportOpen = ref(false)
+const billImportResult = ref(null)
+
+function triggerImport(mode = 'merge') {
+  if (mode === 'overwrite') {
+    if (!window.confirm('全量覆盖会清空本机现有账单并替换为备份文件中的数据，确定继续吗？')) {
+      return
+    }
+  }
+  jsonImportMode.value = mode
+  fileInputEl.value?.click()
+}
+
+function triggerBillImport() {
+  billFileInputEl.value?.click()
+}
+
+async function onBillFileSelected(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  try {
+    const res = await parseBillFile(file, transactions.value, categories.value)
+    if (!res.items.length) {
+      showToast('未解析到有效的收支记录，请检查文件内容')
+      return
+    }
+    billImportResult.value = res
+    billImportOpen.value = true
+  } catch (err) {
+    showToast(err.message || '账单解析失败')
+  }
+}
+
+async function onFileSelected(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  try {
+    const res = await importJsonBackup(file, jsonImportMode.value)
+    await reloadAll()
+    if (res.mode === 'merge') {
+      showToast(`合并完成：新增 ${res.added} 条，跳过重复 ${res.skipped} 条`)
+    } else {
+      showToast(`全量恢复成功：${res.added} 条账单`)
+    }
+  } catch (err) {
+    showToast(err.message || '导入失败')
+  }
+}
+
+async function handleExportJson() {
+  await exportJsonBackup()
+  lastBackupLabel.value = formatBackupTime(getLastBackupAt())
+  showToast('JSON 备份文件已导出')
+}
+
+async function handleExportCsv() {
+  await exportCsvBills()
+  showToast('CSV 账单已导出，可直接用 Excel 打开')
+}
+
+async function handleClearAll() {
+  if (!window.confirm('确定清空所有账单记录吗？建议先导出 JSON 备份。')) return
+  await clearAllTransactions()
+}
+</script>
+
+<template>
+  <div class="px-4 pt-4 pb-6 space-y-4">
+    <!-- 顶部个人信息/概览 -->
+    <div class="journal-card rounded-[24px] p-4 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h1 class="text-lg font-bold text-[#3D352E]">手账设置</h1>
+          <p class="text-xs text-[#9A8B7E] mt-0.5 num-font">
+            本地已记录 {{ transactions.length }} 笔账单 · {{ categories.length }} 个分类
+          </p>
+        </div>
+        <div class="px-2.5 py-1 rounded-full bg-[#E9F5EE] text-[#529471] text-[11px] font-medium shrink-0">
+          IndexedDB 离线
+        </div>
+      </div>
+
+      <!-- 隐私锁快捷直达入口（进入“我的”立即可见） -->
+      <div class="flex items-center justify-between px-3 py-2.5 rounded-2xl bg-[#FAF5EE] border border-[#EFE5D8]">
+        <div class="flex items-center gap-2">
+          <Lock :size="15" :class="lockEnabled ? 'text-[#529471]' : 'text-[#D97757]'" />
+          <span class="text-xs font-semibold text-[#3D352E]">
+            {{ lockEnabled ? '本地隐私锁已开启' : '本地 4 位 PIN 隐私锁' }}
+          </span>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button
+            v-if="!lockEnabled"
+            class="px-3 py-1 rounded-full bg-[#D97757] text-white text-[11px] font-semibold active:scale-95 transition"
+            @click="openLockSetup"
+          >
+            立即开启
+          </button>
+          <template v-else>
+            <button
+              class="px-2.5 py-1 rounded-full bg-[#FCEEE8] text-[#D97757] text-[11px] font-semibold active:scale-95"
+              @click="lockNow"
+            >
+              立即锁屏
+            </button>
+            <button
+              class="px-2.5 py-1 rounded-full bg-[#EFE7DC] text-[#6B5D52] text-[11px] font-semibold active:scale-95"
+              @click="activeSection = 'data'"
+            >
+              管理
+            </button>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- 分段导航 -->
+    <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl journal-segment">
+      <button
+        class="py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition"
+        :class="activeSection === 'categories' ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
+        @click="activeSection = 'categories'"
+      >
+        <Tag :size="13" />
+        分类管理
+      </button>
+      <button
+        class="py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition"
+        :class="activeSection === 'automation' ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
+        @click="activeSection = 'automation'"
+      >
+        <Zap :size="13" />
+        模板与周期
+      </button>
+      <button
+        class="py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition"
+        :class="activeSection === 'data' ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
+        @click="activeSection = 'data'"
+      >
+        <Database :size="13" />
+        安全与数据
+      </button>
+    </div>
+
+    <!-- 1. 自定义分类管理 -->
+    <div v-if="activeSection === 'categories'" class="space-y-3">
+      <div class="flex items-center justify-between">
+        <div class="inline-flex p-1 rounded-full journal-segment">
+          <button
+            class="px-3.5 py-1 rounded-full text-xs font-semibold"
+            :class="catTab === 'expense' ? 'bg-[#FFFDF9] text-[#D95D5D]' : 'text-[#8C7E72]'"
+            @click="catTab = 'expense'"
+          >
+            支出分类
+          </button>
+          <button
+            class="px-3.5 py-1 rounded-full text-xs font-semibold"
+            :class="catTab === 'income' ? 'bg-[#FFFDF9] text-[#529471]' : 'text-[#8C7E72]'"
+            @click="catTab = 'income'"
+          >
+            收入分类
+          </button>
+        </div>
+
+        <button
+          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#D97757] text-white text-xs font-semibold active:scale-95"
+          @click="openNewCat"
+        >
+          <Plus :size="14" />
+          新增分类
+        </button>
+      </div>
+
+      <!-- 新增/编辑分类表单 -->
+      <div v-if="showCatForm" class="journal-card rounded-[22px] p-4 space-y-3 border-[#E6C5B4]">
+        <div class="text-xs font-bold text-[#3D352E]">
+          {{ catForm.id ? '编辑分类' : '新建分类' }}
+        </div>
+        <input
+          v-model="catForm.name"
+          type="text"
+          maxlength="8"
+          placeholder="输入分类名称（如：宠物、咖啡）"
+          class="w-full px-3 py-2 rounded-xl bg-[#FAF5EE] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+        />
+
+        <div>
+          <div class="text-[11px] text-[#8C7E72] mb-1.5">选择徽章配色</div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button
+              v-for="preset in COLOR_PRESETS"
+              :key="preset.color"
+              class="w-7 h-7 rounded-full border-2 transition"
+              :style="{ backgroundColor: preset.bg, borderColor: catForm.color === preset.color ? preset.color : 'transparent' }"
+              @click="catForm.color = preset.color; catForm.bg = preset.bg"
+            >
+              <span
+                class="block w-3 h-3 rounded-full mx-auto"
+                :style="{ backgroundColor: preset.color }"
+              />
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <div class="text-[11px] text-[#8C7E72] mb-1.5">选择图标</div>
+          <div class="grid grid-cols-6 gap-1.5">
+            <button
+              v-for="ic in ICON_OPTIONS"
+              :key="ic"
+              class="p-0.5 rounded-xl flex items-center justify-center transition"
+              :class="catForm.icon === ic ? 'ring-2 ring-[#D97757] bg-[#FAF5EE]' : ''"
+              @click="catForm.icon = ic"
+            >
+              <CategoryIcon :icon="ic" :color="catForm.color" :bg="catForm.bg" size="md" />
+            </button>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-1">
+          <button
+            class="px-3 py-1.5 rounded-xl bg-[#F3ECE2] text-[#7A6C60] text-xs"
+            @click="showCatForm = false"
+          >
+            取消
+          </button>
+          <button
+            class="px-4 py-1.5 rounded-xl bg-[#D97757] text-white text-xs font-semibold"
+            @click="submitCat"
+          >
+            保存分类
+          </button>
+        </div>
+      </div>
+
+      <!-- 分类列表（按住手柄上下拖拽调整顺序） -->
+      <div class="text-[11px] text-[#9A8B7E] px-1">按住列表右侧手柄上下拖动，即可调整分类顺序。</div>
+      <div
+        ref="catListRef"
+        class="journal-card rounded-[22px] divide-y divide-[#F4ECE1] overflow-hidden"
+      >
+        <div
+          v-for="(cat, idx) in visibleCategories"
+          :key="cat.id"
+          class="flex items-center justify-between px-3.5 h-14 select-none transition-transform duration-150"
+          :class="
+            dragState && dragState.startIndex === idx
+              ? 'relative z-20 bg-[#FFFDF9] rounded-2xl shadow-[0_12px_26px_-14px_rgba(90,60,40,0.45)]'
+              : ''
+          "
+          :style="dragItemStyle(idx)"
+        >
+          <div class="flex items-center gap-3">
+            <CategoryIcon :icon="cat.icon" :color="cat.color" :bg="cat.bg" size="lg" />
+            <span class="text-[13px] font-semibold text-[#3D352E]">{{ cat.name }}</span>
+          </div>
+
+          <div class="flex items-center gap-1">
+            <button
+              type="button"
+              class="w-7 h-7 flex items-center justify-center text-[#B9AB9D] touch-none cursor-grab active:cursor-grabbing"
+              title="按住拖动调整顺序"
+              aria-label="按住拖动调整顺序"
+              @pointerdown="onDragHandleDown($event, idx)"
+              @pointermove="onDragHandleMove"
+              @pointerup="onDragHandleUp"
+              @pointercancel="onDragHandleCancel"
+            >
+              <GripVertical :size="17" />
+            </button>
+            <button
+              class="w-7 h-7 rounded-lg bg-[#FAF5EE] text-[#7A6C60] flex items-center justify-center"
+              @click="openEditCat(cat)"
+              title="编辑"
+            >
+              <Pencil :size="13" />
+            </button>
+            <button
+              class="w-7 h-7 rounded-lg bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center"
+              @click="removeCat(cat.id)"
+              title="删除"
+            >
+              <Trash2 :size="13" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. 快捷模板与周期账单 -->
+    <div v-else-if="activeSection === 'automation'" class="space-y-4">
+      <!-- 周期账单提醒 -->
+      <div class="journal-card rounded-[22px] p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <Bell :size="15" class="text-[#C7923E]" />
+            <h2 class="text-sm font-bold text-[#3D352E]">周期账单提醒</h2>
+          </div>
+          <button
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FCEEE8] text-[#D97757] text-xs font-semibold"
+            @click="openNewRule"
+          >
+            <Plus :size="13" />
+            添加规则
+          </button>
+        </div>
+        <p class="text-[11px] text-[#9A8B7E]">
+          到期后会在首页弹出“待入账提醒”卡片，由你手动点击确认后再正式入账。
+        </p>
+
+        <div v-if="showRuleForm" class="p-3.5 rounded-2xl bg-[#FAF5EE] border border-[#EFE5D8] space-y-2.5">
+          <!-- 收支分段切换 -->
+          <div class="flex items-center justify-between gap-2">
+            <div class="inline-flex p-0.5 rounded-full bg-[#EFE7DC]">
+              <button
+                type="button"
+                class="px-3.5 py-1 rounded-full text-xs font-semibold transition"
+                :class="
+                  ruleForm.type === 'expense'
+                    ? 'bg-[#FFFDF9] text-[#D95D5D] shadow-2xs'
+                    : 'text-[#8C7E72]'
+                "
+                @click="setRuleType('expense')"
+              >
+                支出
+              </button>
+              <button
+                type="button"
+                class="px-3.5 py-1 rounded-full text-xs font-semibold transition"
+                :class="
+                  ruleForm.type === 'income'
+                    ? 'bg-[#FFFDF9] text-[#529471] shadow-2xs'
+                    : 'text-[#8C7E72]'
+                "
+                @click="setRuleType('income')"
+              >
+                收入
+              </button>
+            </div>
+
+            <!-- 每月几日手账选择按钮 -->
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs font-medium text-[#5B4F45] active:scale-95 transition"
+              @click="dayGridOpen = true"
+            >
+              <CalendarDays :size="13" class="text-[#D97757]" />
+              <span class="num-font">每月 {{ ruleForm.dayOfMonth }} 日</span>
+              <ChevronDown :size="12" class="text-[#9A8B7E]" />
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <input
+              v-model="ruleForm.name"
+              placeholder="名称（如：房租）"
+              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757]"
+            />
+            <input
+              v-model="ruleForm.amount"
+              type="number"
+              inputmode="decimal"
+              placeholder="金额（元）"
+              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757] num-font"
+            />
+          </div>
+
+          <!-- 自定义分类选择按钮 -->
+          <button
+            type="button"
+            class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] active:bg-[#F5EFE6] transition"
+            @click="openCatPicker('rule')"
+          >
+            <div class="flex items-center gap-2">
+              <CategoryIcon
+                :icon="categoryMap.get(ruleForm.categoryId)?.icon"
+                :color="categoryMap.get(ruleForm.categoryId)?.color"
+                :bg="categoryMap.get(ruleForm.categoryId)?.bg"
+                size="sm"
+              />
+              <span class="text-xs font-medium text-[#3D352E]">
+                {{ categoryMap.get(ruleForm.categoryId)?.name || '选择分类' }}
+              </span>
+            </div>
+            <ChevronDown :size="14" class="text-[#9A8B7E]" />
+          </button>
+
+          <div class="flex justify-end gap-2 pt-0.5">
+            <button class="px-3 py-1.5 rounded-xl bg-[#EAE0D3] text-xs text-[#6B5D52]" @click="showRuleForm = false">
+              取消
+            </button>
+            <button class="px-3.5 py-1.5 rounded-xl bg-[#D97757] text-white text-xs font-semibold active:scale-95" @click="submitRule">
+              保存规则
+            </button>
+          </div>
+        </div>
+
+        <div v-if="recurringRules.length" class="space-y-2">
+          <div
+            v-for="rule in recurringRules"
+            :key="rule.id"
+            class="flex items-center justify-between px-3 py-2.5 rounded-2xl bg-[#FAF5EE]"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <CategoryIcon
+                :icon="categoryMap.get(rule.categoryId)?.icon"
+                :color="categoryMap.get(rule.categoryId)?.color"
+                :bg="categoryMap.get(rule.categoryId)?.bg"
+                size="sm"
+              />
+              <div class="min-w-0">
+                <div class="text-xs font-semibold text-[#3D352E] truncate">{{ rule.name }}</div>
+                <div class="text-[11px] text-[#8C7E72] num-font">
+                  每月 {{ rule.dayOfMonth }} 日 · ¥{{ formatMoney(rule.amount) }}
+                </div>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button
+                class="px-2 py-1 rounded-full text-[11px] font-medium"
+                :class="rule.enabled ? 'bg-[#E9F5EE] text-[#529471]' : 'bg-[#EAE0D3] text-[#8C7E72]'"
+                @click="toggleRule(rule)"
+              >
+                {{ rule.enabled ? '开启中' : '已暂停' }}
+              </button>
+              <button
+                class="w-7 h-7 rounded-lg bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center"
+                @click="deleteRecurringRule(rule.id)"
+              >
+                <Trash2 :size="13" />
+              </button>
+            </div>
+          </div>
+        </div>
+        <p v-else class="text-center text-xs text-[#9A8B7E] py-2">
+          暂未添加周期账单（如房租、话费、会员订阅）
+        </p>
+      </div>
+
+      <!-- 一键快捷模板 -->
+      <div class="journal-card rounded-[22px] p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <Sparkles :size="15" class="text-[#D97757]" />
+            <h2 class="text-sm font-bold text-[#3D352E]">一键快捷模板</h2>
+          </div>
+          <button
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FCEEE8] text-[#D97757] text-xs font-semibold"
+            @click="openNewTpl"
+          >
+            <Plus :size="13" />
+            添加模板
+          </button>
+        </div>
+
+        <div v-if="showTplForm" class="p-3.5 rounded-2xl bg-[#FAF5EE] border border-[#EFE5D8] space-y-2.5">
+          <!-- 收支分段切换 -->
+          <div class="inline-flex p-0.5 rounded-full bg-[#EFE7DC]">
+            <button
+              type="button"
+              class="px-3.5 py-1 rounded-full text-xs font-semibold transition"
+              :class="
+                tplForm.type === 'expense'
+                  ? 'bg-[#FFFDF9] text-[#D95D5D] shadow-2xs'
+                  : 'text-[#8C7E72]'
+              "
+              @click="setTplType('expense')"
+            >
+              支出
+            </button>
+            <button
+              type="button"
+              class="px-3.5 py-1 rounded-full text-xs font-semibold transition"
+              :class="
+                tplForm.type === 'income'
+                  ? 'bg-[#FFFDF9] text-[#529471] shadow-2xs'
+                  : 'text-[#8C7E72]'
+              "
+              @click="setTplType('income')"
+            >
+              收入
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <input
+              v-model="tplForm.name"
+              placeholder="模板名（如：早安拿铁）"
+              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757]"
+            />
+            <input
+              v-model="tplForm.amount"
+              type="number"
+              inputmode="decimal"
+              placeholder="金额（元）"
+              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757] num-font"
+            />
+          </div>
+
+          <!-- 自定义分类选择按钮 -->
+          <button
+            type="button"
+            class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] active:bg-[#F5EFE6] transition"
+            @click="openCatPicker('tpl')"
+          >
+            <div class="flex items-center gap-2">
+              <CategoryIcon
+                :icon="categoryMap.get(tplForm.categoryId)?.icon"
+                :color="categoryMap.get(tplForm.categoryId)?.color"
+                :bg="categoryMap.get(tplForm.categoryId)?.bg"
+                size="sm"
+              />
+              <span class="text-xs font-medium text-[#3D352E]">
+                {{ categoryMap.get(tplForm.categoryId)?.name || '选择分类' }}
+              </span>
+            </div>
+            <ChevronDown :size="14" class="text-[#9A8B7E]" />
+          </button>
+
+          <div class="flex justify-end gap-2 pt-0.5">
+            <button class="px-3 py-1.5 rounded-xl bg-[#EAE0D3] text-xs text-[#6B5D52]" @click="showTplForm = false">
+              取消
+            </button>
+            <button class="px-3.5 py-1.5 rounded-xl bg-[#D97757] text-white text-xs font-semibold active:scale-95" @click="submitTpl">
+              保存模板
+            </button>
+          </div>
+        </div>
+
+        <div v-if="templates.length" class="space-y-2">
+          <div
+            v-for="tpl in templates"
+            :key="tpl.id"
+            class="flex items-center justify-between px-3 py-2.5 rounded-2xl bg-[#FAF5EE]"
+          >
+            <div class="flex items-center gap-2.5">
+              <CategoryIcon
+                :icon="categoryMap.get(tpl.categoryId)?.icon"
+                :color="categoryMap.get(tpl.categoryId)?.color"
+                :bg="categoryMap.get(tpl.categoryId)?.bg"
+                size="sm"
+              />
+              <div>
+                <div class="text-xs font-semibold text-[#3D352E]">{{ tpl.name }}</div>
+                <div class="text-[11px] text-[#8C7E72] num-font">¥{{ formatMoney(tpl.amount) }}</div>
+              </div>
+            </div>
+            <button
+              class="w-7 h-7 rounded-lg bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center"
+              @click="deleteTemplate(tpl.id)"
+            >
+              <Trash2 :size="13" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. 数据备份与隐私安全 -->
+    <div v-else class="space-y-3">
+      <!-- 本地隐私锁卡片 -->
+      <div class="journal-card rounded-[22px] p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <Lock :size="15" class="text-[#D97757]" />
+            <h2 class="text-sm font-bold text-[#3D352E]">本地隐私锁</h2>
+          </div>
+          <span
+            class="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+            :class="lockEnabled ? 'bg-[#E9F5EE] text-[#529471]' : 'bg-[#F3ECE2] text-[#8C7E72]'"
+          >
+            {{ lockEnabled ? '保护中' : '未开启' }}
+          </span>
+        </div>
+
+        <p class="text-xs text-[#8C7E72] leading-relaxed">
+          设置 4 位本地 PIN 密码，每次打开应用或切后台超时后自动锁定，密码仅在本机加密哈希存储。
+        </p>
+
+        <div v-if="!lockEnabled">
+          <button
+            class="w-full py-2.5 rounded-2xl bg-[#D97757] text-white text-xs font-semibold active:scale-95 transition"
+            @click="openLockSetup"
+          >
+            开启 4 位数字隐私锁
+          </button>
+        </div>
+
+        <div v-else class="space-y-2.5">
+          <!-- 自动锁定时间 -->
+          <div class="space-y-1.5">
+            <div class="text-[11px] text-[#8C7E72]">切后台自动锁定</div>
+            <div class="grid grid-cols-4 gap-1.5">
+              <button
+                v-for="opt in [
+                  { val: 0, label: '立即' },
+                  { val: 1, label: '1分钟' },
+                  { val: 5, label: '5分钟' },
+                  { val: -1, label: '仅重启' }
+                ]"
+                :key="opt.val"
+                class="py-1.5 rounded-xl text-[11px] font-semibold transition"
+                :class="
+                  autoLockMinutes === opt.val
+                    ? 'bg-[#D97757] text-white'
+                    : 'bg-[#FAF5EE] border border-[#EDE3D6] text-[#6B5D52]'
+                "
+                @click="
+                  setAutoLockMinutes(opt.val);
+                  showToast(`已设为：${opt.label}锁定`)
+                "
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 pt-0.5">
+            <button
+              class="py-2 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs font-semibold text-[#5B4F45] inline-flex items-center justify-center gap-1 active:scale-95"
+              @click="openLockChange"
+            >
+              <KeyRound :size="13" />
+              改密码
+            </button>
+            <button
+              class="py-2 rounded-xl bg-[#FCEEE8] text-xs font-semibold text-[#D97757] inline-flex items-center justify-center gap-1 active:scale-95"
+              @click="lockNow"
+            >
+              <Lock :size="13" />
+              立即锁定
+            </button>
+            <button
+              class="py-2 rounded-xl bg-[#FDECEC] text-xs font-semibold text-[#D95D5D] active:scale-95"
+              @click="openLockDisable"
+            >
+              关闭锁
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 微信 / 支付宝 / 通用账单本地导入卡片 -->
+      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-[#3D352E]">外部账单本地导入</h2>
+          <span class="px-2 py-0.5 rounded-full bg-[#FCEEE8] text-[#D97757] text-[10px] font-semibold">
+            零上传 · 自动去重
+          </span>
+        </div>
+        <p class="text-xs text-[#8C7E72] leading-relaxed">
+          支持直接导入 <b>微信支付（CSV/XLSX）</b>、<b>支付宝（CSV，自动兼容 GBK 编码）</b> 及 <b>通用/暖账 CSV</b> 账单，导入前可预览、微调分类并自动跳过重复账单。
+        </p>
+
+        <button
+          class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FCEEE8]/75 border border-[#EBC9B8] active:bg-[#F7DFD3] transition"
+          @click="triggerBillImport"
+        >
+          <div class="flex items-center gap-2.5">
+            <FileUp :size="18" class="text-[#D97757]" />
+            <div class="text-left">
+              <div class="text-xs font-bold text-[#3D352E]">导入微信 / 支付宝 / CSV 账单</div>
+              <div class="text-[11px] text-[#8C7E72]">支持 .csv / .xlsx / .xls 文件，100% 手机本地解析</div>
+            </div>
+          </div>
+        </button>
+        <input
+          ref="billFileInputEl"
+          type="file"
+          accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+          class="hidden"
+          @change="onBillFileSelected"
+        />
+      </div>
+
+      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-[#3D352E]">防丢失备份与导出</h2>
+          <span class="text-[11px] text-[#9A8B7E] num-font">{{ lastBackupLabel }}</span>
+        </div>
+        <p class="text-xs text-[#8C7E72] leading-relaxed">
+          所有记账数据均保存在当前设备的浏览器 IndexedDB 中，不上传任何服务器。支持跨设备合并导入或全量恢复。
+        </p>
+
+        <div class="space-y-2 pt-1">
+          <button
+            class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
+            @click="handleExportJson"
+          >
+            <div class="flex items-center gap-2.5">
+              <Download :size="17" class="text-[#D97757]" />
+              <div class="text-left">
+                <div class="text-xs font-semibold text-[#3D352E]">导出完整 JSON 备份</div>
+                <div class="text-[11px] text-[#9A8B7E]">包含账单、自定义分类、预算、模板与周期规则</div>
+              </div>
+            </div>
+          </button>
+
+          <button
+            class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
+            @click="triggerImport('merge')"
+          >
+            <div class="flex items-center gap-2.5">
+              <Upload :size="17" class="text-[#5B84B1]" />
+              <div class="text-left">
+                <div class="text-xs font-semibold text-[#3D352E]">合并导入 JSON 备份（推荐）</div>
+                <div class="text-[11px] text-[#9A8B7E]">保留现有账单，自动去重补入新数据，适合多设备合并</div>
+              </div>
+            </div>
+          </button>
+
+          <button
+            class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
+            @click="triggerImport('overwrite')"
+          >
+            <div class="flex items-center gap-2.5">
+              <Upload :size="17" class="text-[#C7923E]" />
+              <div class="text-left">
+                <div class="text-xs font-semibold text-[#3D352E]">全量覆盖恢复 JSON 备份</div>
+                <div class="text-[11px] text-[#9A8B7E]">清空本机当前数据并完整还原为备份快照</div>
+              </div>
+            </div>
+          </button>
+          <input
+            ref="fileInputEl"
+            type="file"
+            accept="application/json,.json"
+            class="hidden"
+            @change="onFileSelected"
+          />
+
+          <button
+            class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
+            @click="handleExportCsv"
+          >
+            <div class="flex items-center gap-2.5">
+              <FileSpreadsheet :size="17" class="text-[#529471]" />
+              <div class="text-left">
+                <div class="text-xs font-semibold text-[#3D352E]">导出 CSV 账单明细</div>
+                <div class="text-[11px] text-[#9A8B7E]">UTF-8 编码，Excel / WPS 直接打开不乱码</div>
+              </div>
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+        <h2 class="text-sm font-bold text-[#3D352E]">体验与清理</h2>
+        <div class="grid grid-cols-2 gap-2">
+          <button
+            class="py-2.5 rounded-2xl bg-[#FCEEE8] text-[#D97757] text-xs font-semibold active:scale-95 transition"
+            @click="seedDemoData"
+          >
+            载入示例数据
+          </button>
+          <button
+            class="py-2.5 rounded-2xl bg-[#FDECEC] text-[#D95D5D] text-xs font-semibold active:scale-95 transition"
+            @click="handleClearAll"
+          >
+            清空所有账单
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 自定义手账分类选择弹窗 -->
+    <CategoryPickerModal
+      :open="catPickerOpen"
+      :categories="catPickerList"
+      :model-value="catPickerValue"
+      title="选择账单分类"
+      @select="onCatPicked"
+      @close="catPickerOpen = false"
+    />
+
+    <!-- 微信 / 支付宝 / 通用账单导入预览弹窗 -->
+    <BillImportModal
+      :open="billImportOpen"
+      :result="billImportResult"
+      @close="billImportOpen = false"
+    />
+
+    <!-- 隐私锁设置 / 修改 / 关闭弹窗 -->
+    <PrivacyLockModal
+      :open="lockModalOpen"
+      :mode="lockModalMode"
+      @close="lockModalOpen = false"
+    />
+
+    <!-- 每月几日手账选择弹窗 -->
+    <Teleport to="body">
+      <div
+        v-if="dayGridOpen"
+        class="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-[#2E251F]/40 backdrop-blur-[2px] p-0 sm:p-4"
+        @click.self="dayGridOpen = false"
+      >
+        <div class="w-full max-w-[430px] bg-[#FAF7F2] rounded-t-[28px] sm:rounded-[28px] shadow-2xl overflow-hidden safe-bottom">
+          <div class="flex items-center justify-between px-4 py-3.5 border-b border-[#EFE6DA]">
+            <h3 class="text-sm font-bold text-[#3D352E]">选择每月提醒日期</h3>
+            <button
+              class="w-7 h-7 rounded-full bg-[#F2EAE0] text-[#7A6C60] flex items-center justify-center"
+              @click="dayGridOpen = false"
+            >
+              <X :size="16" />
+            </button>
+          </div>
+          <div class="p-4 grid grid-cols-7 gap-1.5">
+            <button
+              v-for="d in 31"
+              :key="d"
+              class="h-9 rounded-xl text-xs font-semibold num-font transition active:scale-95"
+              :class="
+                ruleForm.dayOfMonth === d
+                  ? 'bg-[#D97757] text-white shadow-xs'
+                  : 'bg-[#FFFDF9] border border-[#EFE6DA] text-[#3D352E]'
+              "
+              @click="
+                ruleForm.dayOfMonth = d;
+                dayGridOpen = false
+              "
+            >
+              {{ d }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+  </div>
+</template>

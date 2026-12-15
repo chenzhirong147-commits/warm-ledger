@@ -1,0 +1,182 @@
+import { ref, computed } from 'vue'
+
+const STORAGE_KEY = 'warm_ledger_privacy_lock_v1'
+
+const enabled = ref(false)
+const autoLockMinutes = ref(1) // 0=立即, 1=1分钟, 5=5分钟, -1=仅重新打开时锁
+const isLocked = ref(false)
+const storedSalt = ref('')
+const storedHash = ref('')
+const failedCount = ref(0)
+const lockUntil = ref(0)
+
+let visibilityBound = false
+let lastHiddenAt = 0
+
+function readConfig() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object') return parsed
+  } catch {
+    // ignore corrupted storage
+  }
+  return null
+}
+
+function writeConfig() {
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({
+      enabled: enabled.value,
+      autoLockMinutes: autoLockMinutes.value,
+      salt: storedSalt.value,
+      hash: storedHash.value
+    })
+  )
+}
+
+function generateSalt() {
+  const bytes = new Uint8Array(12)
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+// 兼容 HTTPS（Web Crypto SHA-256）与非 HTTPS 局域网 HTTP 调试环境
+async function hashPin(pin, salt) {
+  const input = `warm-ledger::${salt}::${pin}`
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const data = new TextEncoder().encode(input)
+    const digest = await crypto.subtle.digest('SHA-256', data)
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+  }
+  // 纯 JS 兜底哈希（仅在非 HTTPS 局域网 HTTP 环境触发）
+  let h1 = 0x811c9dc5
+  let h2 = 0x01000193
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0
+  }
+  return `fb_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`
+}
+
+function handleVisibilityChange() {
+  if (!enabled.value) return
+  if (document.hidden) {
+    lastHiddenAt = Date.now()
+  } else if (lastHiddenAt > 0 && autoLockMinutes.value >= 0) {
+    const elapsedMs = Date.now() - lastHiddenAt
+    if (elapsedMs >= autoLockMinutes.value * 60000) {
+      isLocked.value = true
+    }
+    lastHiddenAt = 0
+  }
+}
+
+export function usePrivacyLock() {
+  function initLock() {
+    const cfg = readConfig()
+    if (cfg && cfg.enabled && cfg.hash && cfg.salt) {
+      enabled.value = true
+      storedSalt.value = cfg.salt
+      storedHash.value = cfg.hash
+      autoLockMinutes.value =
+        typeof cfg.autoLockMinutes === 'number' ? cfg.autoLockMinutes : 1
+      isLocked.value = true
+    } else {
+      enabled.value = false
+      isLocked.value = false
+    }
+
+    if (!visibilityBound && typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange)
+      visibilityBound = true
+    }
+  }
+
+  const remainingCooldownSec = computed(() => {
+    const diff = lockUntil.value - Date.now()
+    return diff > 0 ? Math.ceil(diff / 1000) : 0
+  })
+
+  async function setPin(pin) {
+    const salt = generateSalt()
+    const hash = await hashPin(pin, salt)
+    storedSalt.value = salt
+    storedHash.value = hash
+    enabled.value = true
+    isLocked.value = false
+    failedCount.value = 0
+    lockUntil.value = 0
+    writeConfig()
+  }
+
+  async function verifyPin(pin) {
+    if (Date.now() < lockUntil.value) {
+      return { ok: false, lockedOut: true }
+    }
+    const candidate = await hashPin(pin, storedSalt.value)
+    if (candidate === storedHash.value) {
+      failedCount.value = 0
+      lockUntil.value = 0
+      return { ok: true, lockedOut: false }
+    }
+    failedCount.value += 1
+    if (failedCount.value >= 5) {
+      lockUntil.value = Date.now() + 30000
+      failedCount.value = 0
+      return { ok: false, lockedOut: true }
+    }
+    return { ok: false, lockedOut: false, remainingTries: 5 - failedCount.value }
+  }
+
+  async function unlockWithPin(pin) {
+    const res = await verifyPin(pin)
+    if (res.ok) {
+      isLocked.value = false
+    }
+    return res
+  }
+
+  function disableLock() {
+    enabled.value = false
+    isLocked.value = false
+    storedSalt.value = ''
+    storedHash.value = ''
+    failedCount.value = 0
+    lockUntil.value = 0
+    localStorage.removeItem(STORAGE_KEY)
+  }
+
+  function setAutoLockMinutes(mins) {
+    autoLockMinutes.value = mins
+    if (enabled.value) writeConfig()
+  }
+
+  function lockNow() {
+    if (enabled.value) {
+      isLocked.value = true
+    }
+  }
+
+  return {
+    enabled,
+    autoLockMinutes,
+    isLocked,
+    lockUntil,
+    remainingCooldownSec,
+    initLock,
+    setPin,
+    verifyPin,
+    unlockWithPin,
+    disableLock,
+    setAutoLockMinutes,
+    lockNow
+  }
+}

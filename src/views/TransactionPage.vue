@@ -1,0 +1,510 @@
+<script setup>
+import { ref, computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, Delete, Calendar, Trash2, Sparkles } from 'lucide-vue-next'
+import CategoryIcon from '../components/CategoryIcon.vue'
+import DatePickerModal from '../components/DatePickerModal.vue'
+import { useLedger, showToast } from '../composables/useLedger'
+import { getTodayStr, toDateStr } from '../utils/format'
+
+const route = useRoute()
+const router = useRouter()
+
+const {
+  initialized,
+  transactions,
+  expenseCategories,
+  incomeCategories,
+  templates,
+  saveTransaction,
+  deleteTransaction,
+  getFrequentNotes
+} = useLedger()
+
+// 路由带 id 为编辑模式，否则为新增模式
+const isEdit = computed(() => route.params.id !== undefined)
+const editingTx = computed(() => {
+  if (!isEdit.value) return null
+  const id = String(route.params.id)
+  return transactions.value.find((t) => String(t.id) === id) || null
+})
+
+const type = ref('expense')
+const categoryId = ref('')
+const date = ref(getTodayStr())
+const note = ref('')
+const expr = ref('0')
+const datePickerOpen = ref(false)
+const isNoteFocused = ref(false)
+const noteInputEl = ref(null)
+
+function dismissNoteKeyboard() {
+  noteInputEl.value?.blur()
+  isNoteFocused.value = false
+}
+
+const dateButtonLabel = computed(() => {
+  const today = getTodayStr()
+  const yest = new Date()
+  yest.setDate(yest.getDate() - 1)
+  const yesterday = toDateStr(yest)
+  const mmdd = date.value ? `${Number(date.value.slice(5, 7))}/${Number(date.value.slice(8, 10))}` : ''
+  if (date.value === today) return `今天 ${mmdd}`
+  if (date.value === yesterday) return `昨天 ${mmdd}`
+  return date.value
+})
+
+const currentCategories = computed(() =>
+  type.value === 'expense' ? expenseCategories.value : incomeCategories.value
+)
+
+const noteSuggestions = computed(() => getFrequentNotes(categoryId.value, 6))
+
+// 新增模式：初始化表单，支持 ?date=YYYY-MM-DD 预置日期
+function initNewForm() {
+  type.value = 'expense'
+  categoryId.value = expenseCategories.value[0]?.id || ''
+  const preset = typeof route.query.date === 'string' ? route.query.date : ''
+  date.value = /^\d{4}-\d{2}-\d{2}$/.test(preset) ? preset : getTodayStr()
+  note.value = ''
+  expr.value = '0'
+}
+
+// 编辑模式：把账单数据回填到表单
+function fillFromTx(tx) {
+  type.value = tx.type
+  categoryId.value = tx.categoryId
+  date.value = tx.date
+  note.value = tx.note || ''
+  expr.value = String(Number(tx.amount))
+}
+
+if (!isEdit.value) {
+  initNewForm()
+}
+
+// 编辑数据可能异步就绪（直接刷新 /edit/:id），出现后回填
+watch(
+  editingTx,
+  (tx) => {
+    if (tx) fillFromTx(tx)
+  },
+  { immediate: true }
+)
+
+// 直接打开 /add 时分类可能尚未从 IndexedDB 载入，载入后补选默认分类
+watch(expenseCategories, (list) => {
+  if (!isEdit.value && !categoryId.value && list.length) {
+    categoryId.value = list[0].id
+  }
+})
+
+// 编辑目标不存在时回到首页
+watch([initialized, editingTx], ([ready, tx]) => {
+  if (isEdit.value && ready && !tx) {
+    showToast('未找到该账单')
+    router.replace('/')
+  }
+})
+
+function switchType(nextType) {
+  if (type.value === nextType) return
+  type.value = nextType
+  const list = nextType === 'expense' ? expenseCategories.value : incomeCategories.value
+  categoryId.value = list[0]?.id || ''
+}
+
+function applyTemplate(tpl) {
+  type.value = tpl.type
+  categoryId.value = tpl.categoryId
+  expr.value = String(Number(tpl.amount))
+  note.value = tpl.note || tpl.name
+  showToast(`已套用模板：${tpl.name}`)
+}
+
+const hasOperator = computed(() => {
+  const s = expr.value
+  return /[+-]/.test(s.slice(1))
+})
+
+function evaluateExpr(str) {
+  const cleaned = str.replace(/[+-]+$/, '')
+  if (!cleaned) return 0
+  const tokens = cleaned.match(/[+-]?[^+-]+/g)
+  if (!tokens) return 0
+  let sum = 0
+  for (const t of tokens) {
+    const val = parseFloat(t)
+    if (!Number.isNaN(val)) sum += val
+  }
+  return Math.round(sum * 100) / 100
+}
+
+function pressDigit(d) {
+  if (expr.value === '0') {
+    expr.value = d
+    return
+  }
+  const parts = expr.value.split(/[+-]/)
+  const lastPart = parts[parts.length - 1]
+  if (lastPart.includes('.')) {
+    const decimals = lastPart.split('.')[1]
+    if (decimals.length >= 2) return
+  }
+  if (lastPart === '0') {
+    expr.value = expr.value.slice(0, -1) + d
+    return
+  }
+  if (expr.value.length >= 16) return
+  expr.value += d
+}
+
+function pressDot() {
+  const parts = expr.value.split(/[+-]/)
+  const lastPart = parts[parts.length - 1]
+  if (lastPart.includes('.')) return
+  if (lastPart === '') {
+    expr.value += '0.'
+  } else {
+    expr.value += '.'
+  }
+}
+
+function pressOperator(op) {
+  if (expr.value === '0') return
+  const lastChar = expr.value.slice(-1)
+  if (lastChar === '+' || lastChar === '-') {
+    expr.value = expr.value.slice(0, -1) + op
+    return
+  }
+  if (lastChar === '.') {
+    expr.value = expr.value.slice(0, -1) + op
+    return
+  }
+  if (hasOperator.value) {
+    const res = evaluateExpr(expr.value)
+    expr.value = (res > 0 ? String(res) : '0') + op
+  } else {
+    expr.value += op
+  }
+}
+
+function pressBackspace() {
+  if (expr.value.length <= 1) {
+    expr.value = '0'
+  } else {
+    expr.value = expr.value.slice(0, -1)
+  }
+}
+
+function pressClear() {
+  expr.value = '0'
+}
+
+// 返回上一页；没有历史可退（如快捷方式直接打开）时回首页
+function goBack() {
+  if (window.history.state?.back) {
+    router.back()
+  } else {
+    router.replace('/')
+  }
+}
+
+async function pressSubmit() {
+  if (hasOperator.value) {
+    const res = evaluateExpr(expr.value)
+    expr.value = res > 0 ? String(res) : '0'
+    return
+  }
+
+  const amount = evaluateExpr(expr.value)
+  if (amount <= 0) {
+    showToast('请输入大于 0 的金额')
+    return
+  }
+  if (!categoryId.value) {
+    showToast('请选择一个分类')
+    return
+  }
+
+  await saveTransaction({
+    id: editingTx.value?.id,
+    createdAt: editingTx.value?.createdAt,
+    type: type.value,
+    amount,
+    categoryId: categoryId.value,
+    date: date.value,
+    note: note.value
+  })
+  showToast(editingTx.value ? '账单已更新' : '记账成功')
+  goBack()
+}
+
+async function handleDelete() {
+  if (!editingTx.value?.id) return
+  await deleteTransaction(editingTx.value.id, true)
+  goBack()
+}
+</script>
+
+<template>
+  <div class="flex-1 min-h-0 flex flex-col bg-[#FAF7F2] safe-bottom">
+    <!-- 顶部栏 -->
+    <div class="flex items-center justify-between px-4 pt-3.5 pb-2.5 border-b border-[#EFE6DA]">
+      <button
+        class="w-8 h-8 rounded-full bg-[#F2EAE0] text-[#7A6C60] flex items-center justify-center active:scale-95"
+        @click="goBack"
+        aria-label="返回"
+      >
+        <ArrowLeft :size="18" />
+      </button>
+
+      <div class="inline-flex p-1 rounded-full bg-[#EFE7DC]">
+        <button
+          class="px-5 py-1 rounded-full text-sm font-semibold transition-all"
+          :class="
+            type === 'expense'
+              ? 'bg-[#FFFDF9] text-[#D95D5D] shadow-xs'
+              : 'text-[#8C7E72]'
+          "
+          @click="switchType('expense')"
+        >
+          支出
+        </button>
+        <button
+          class="px-5 py-1 rounded-full text-sm font-semibold transition-all"
+          :class="
+            type === 'income'
+              ? 'bg-[#FFFDF9] text-[#529471] shadow-xs'
+              : 'text-[#8C7E72]'
+          "
+          @click="switchType('income')"
+        >
+          收入
+        </button>
+      </div>
+
+      <button
+        v-if="editingTx"
+        class="w-8 h-8 rounded-full bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center active:scale-95"
+        @click="handleDelete"
+        aria-label="删除"
+      >
+        <Trash2 :size="16" />
+      </button>
+      <div v-else class="w-8" />
+    </div>
+
+    <!-- 快捷模板栏 -->
+    <div
+      v-if="!editingTx && templates.length"
+      class="shrink-0 px-4 py-3 border-b border-[#EFE6DA]/80 bg-[#F7F1E8]/55 flex items-center gap-2 overflow-x-auto no-scrollbar"
+    >
+      <span class="inline-flex items-center gap-1 text-[11px] font-medium text-[#9A8B7E] shrink-0">
+        <Sparkles :size="12" class="text-[#D97757]" />
+        模板
+      </span>
+      <button
+        v-for="tpl in templates"
+        :key="tpl.id"
+        class="shrink-0 px-3 py-1.5 rounded-full bg-[#FFFDF9] border border-[#EAE0D3] shadow-2xs text-xs text-[#594D43] active:scale-95 transition"
+        @click="applyTemplate(tpl)"
+      >
+        {{ tpl.name }}
+        <span class="ml-1 font-semibold text-[#D97757] num-font">¥{{ tpl.amount }}</span>
+      </button>
+    </div>
+
+    <!-- 分类选择网格 -->
+    <div class="px-4 pt-4 pb-3 overflow-y-auto flex-1 min-h-[140px]">
+      <div class="grid grid-cols-5 gap-y-3 gap-x-1.5">
+        <button
+          v-for="cat in currentCategories"
+          :key="cat.id"
+          class="flex flex-col items-center gap-1.5 py-1 rounded-2xl transition-all active:scale-95"
+          :class="
+            categoryId === cat.id
+              ? 'bg-[#F3E9DC]/90 ring-1.5 ring-[#D97757]/50'
+              : 'hover:bg-[#F3ECE2]/60'
+          "
+          @click="categoryId = cat.id"
+        >
+          <CategoryIcon
+            :icon="cat.icon"
+            :color="cat.color"
+            :bg="cat.bg"
+            size="md"
+          />
+          <span
+            class="text-[11px] truncate max-w-[64px]"
+            :class="
+              categoryId === cat.id
+                ? 'font-semibold text-[#3D352E]'
+                : 'text-[#7A6C60]'
+            "
+          >
+            {{ cat.name }}
+          </span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 金额显示 + 日期备注栏 -->
+    <div class="bg-[#FFFDF9] border-t border-[#EFE6DA] px-4 pt-3 pb-2.5">
+      <div class="flex items-baseline justify-between mb-2.5">
+        <span class="text-xs font-medium text-[#8C7E72]">
+          {{ type === 'expense' ? '支出金额' : '收入金额' }}
+        </span>
+        <div
+          class="text-3xl font-bold tracking-tight num-font truncate max-w-[75%]"
+          :class="type === 'expense' ? 'text-[#D95D5D]' : 'text-[#529471]'"
+        >
+          <span class="text-lg mr-0.5 font-semibold">¥</span>{{ expr }}
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs font-medium text-[#5B4F45] shrink-0 active:scale-95 transition"
+          @click="datePickerOpen = true"
+        >
+          <Calendar :size="13" class="text-[#D97757]" />
+          <span class="num-font">{{ dateButtonLabel }}</span>
+        </button>
+
+        <input
+          ref="noteInputEl"
+          v-model="note"
+          type="text"
+          maxlength="40"
+          placeholder="写点备注（如：和朋友聚餐）..."
+          class="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757]"
+          @focus="isNoteFocused = true"
+          @blur="isNoteFocused = false"
+          @keyup.enter="dismissNoteKeyboard"
+        />
+
+        <button
+          v-if="isNoteFocused"
+          type="button"
+          class="px-2.5 py-1.5 rounded-xl bg-[#D97757] text-white text-xs font-semibold shrink-0 active:scale-95"
+          @mousedown.prevent="dismissNoteKeyboard"
+        >
+          收起
+        </button>
+      </div>
+
+      <!-- 常用备注一键联想 -->
+      <div
+        v-if="noteSuggestions.length"
+        class="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+      >
+        <span class="text-[10px] text-[#A09183] shrink-0">常用备注</span>
+        <button
+          v-for="s in noteSuggestions"
+          :key="s"
+          type="button"
+          class="shrink-0 px-2.5 py-0.5 rounded-full text-[11px] transition active:scale-95"
+          :class="
+            note === s
+              ? 'bg-[#D97757] text-white'
+              : 'bg-[#F5EFE6] text-[#6B5D52] hover:bg-[#ECE2D5]'
+          "
+          @click="note = s"
+        >
+          {{ s }}
+        </button>
+      </div>
+    </div>
+
+    <!-- 内置计算器数字键盘（输入备注时自动收起，避免与手机系统输入法抢占屏幕） -->
+    <div
+      v-show="!isNoteFocused"
+      class="shrink-0 bg-[#F5EFE6] p-2.5 grid grid-cols-4 gap-2 select-none"
+    >
+      <button class="calc-key" @click="pressDigit('7')">7</button>
+      <button class="calc-key" @click="pressDigit('8')">8</button>
+      <button class="calc-key" @click="pressDigit('9')">9</button>
+      <button class="calc-key-fn" @click="pressBackspace" aria-label="退格">
+        <Delete :size="20" />
+      </button>
+
+      <button class="calc-key" @click="pressDigit('4')">4</button>
+      <button class="calc-key" @click="pressDigit('5')">5</button>
+      <button class="calc-key" @click="pressDigit('6')">6</button>
+      <button class="calc-key-fn text-xl font-medium" @click="pressOperator('+')">+</button>
+
+      <button class="calc-key" @click="pressDigit('1')">1</button>
+      <button class="calc-key" @click="pressDigit('2')">2</button>
+      <button class="calc-key" @click="pressDigit('3')">3</button>
+      <button class="calc-key-fn text-xl font-medium" @click="pressOperator('-')">−</button>
+
+      <button class="calc-key" @click="pressDot">.</button>
+      <button class="calc-key" @click="pressDigit('0')">0</button>
+      <button class="calc-key-fn text-sm font-medium" @click="pressClear">清空</button>
+      <button
+        class="h-12 rounded-2xl font-semibold text-white text-base shadow-sm active:scale-95 transition flex items-center justify-center"
+        :class="
+          hasOperator
+            ? 'bg-[#C7923E]'
+            : type === 'expense'
+              ? 'bg-[#D97757]'
+              : 'bg-[#529471]'
+        "
+        @click="pressSubmit"
+      >
+        {{ hasOperator ? '=' : '完成' }}
+      </button>
+    </div>
+
+    <DatePickerModal
+      :open="datePickerOpen"
+      mode="day"
+      :model-value="date"
+      title="选择记账日期"
+      @select="(val) => (date = val)"
+      @close="datePickerOpen = false"
+    />
+  </div>
+</template>
+
+<style scoped>
+.calc-key {
+  height: 3.1rem;
+  border-radius: 1rem;
+  background-color: #fffdf9;
+  color: #3b312b;
+  font-size: 1.15rem;
+  font-weight: 600;
+  border: 1px solid #f0e6d9;
+  box-shadow: 0 2px 0 #e6dacb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.08s ease;
+}
+.calc-key:active {
+  transform: translateY(1px) scale(0.97);
+  box-shadow: 0 0 0 #e6dacb;
+  background-color: #f6efe6;
+}
+
+.calc-key-fn {
+  height: 3.1rem;
+  border-radius: 1rem;
+  background-color: #ede4d8;
+  color: #5b4f45;
+  border: 1px solid #e4d8c8;
+  box-shadow: 0 2px 0 #dcd0c0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.08s ease;
+}
+.calc-key-fn:active {
+  transform: translateY(1px) scale(0.97);
+  box-shadow: 0 0 0 #dcd0c0;
+  background-color: #e2d6c7;
+}
+</style>

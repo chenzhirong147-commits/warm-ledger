@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --bg-cream: #FAF6F0;
+    --bg-card: #FFFDF9;
+    --bg-soft: #F3ECE2;
+    --text-primary: #3B312B;
+    --text-secondary: #8A7B6E;
+    --accent-warm: #D97757;
+    --expense-coral: #D95D5D;
+    --income-sage: #4E916D;
+    --border-warm: #EFE5D8;
+  }
+
+  * {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior-y: none;
+    color: var(--text-primary);
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.safe-bottom {
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* 防止 iPhone Safari 在聚焦小于 16px 的输入框时强制放大整个页面 */
+@media (pointer: coarse) {
+  input[type='text'],
+  input[type='number'],
+  input[type='search'],
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* 温暖手账点阵纸张背景 */
+.journal-paper {
+  background-color: #FAF6F0;
+  background-image: radial-gradient(rgba(180, 156, 132, 0.16) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+/* 柔和手账卡片 */
+.journal-card {
+  background-color: #FFFDF9;
+  border: 1px solid rgba(235, 224, 210, 0.9);
+  box-shadow:
+    0 2px 6px -2px rgba(107, 82, 59, 0.04),
+    0 10px 24px -12px rgba(107, 82, 59, 0.09);
+}
+
+/* 手账胶囊分段底槽 */
+.journal-segment {
+  background-color: #EFE7DC;
+  box-shadow: inset 0 1px 2px rgba(107, 82, 59, 0.06);
+}
+
+.num-font {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 隐藏原生数字输入框丑陋的上下箭头 */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+}
