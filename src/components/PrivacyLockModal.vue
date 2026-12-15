@@ -226,12 +226,14 @@ function pressBackspace() {
       >
         <div
           class="w-full max-w-[430px] h-dvh sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[36px] sm:shadow-2xl sm:border sm:border-[#E2D6C5] journal-paper flex flex-col justify-between px-6 pt-6 pb-8 safe-bottom relative"
+          :style="isNativeApp() ? { paddingTop: 'max(1.5rem, env(safe-area-inset-top, 0px))' } : null"
         >
           <!-- 非解锁模式允许右上角关闭 -->
           <button
             v-if="mode !== 'unlock'"
             type="button"
             class="absolute top-5 right-5 w-8 h-8 rounded-full bg-[#EFE7DC] text-[#7A6C60] flex items-center justify-center active:scale-95"
+            :style="isNativeApp() ? { top: 'calc(1.25rem + env(safe-area-inset-top, 0px))' } : null"
             aria-label="取消"
             @click="emit('close')"
           >

@@ -2,6 +2,7 @@
 // 表结构与 Dexie 5 张表一致，规避 WebView IndexedDB 被系统清理的风险
 // 全量恢复 / 批量写入统一走 executeSet({ transaction: true })，保证原子性与性能
 import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite'
+import { db } from './index'
 
 const DB_NAME = 'warm_ledger'
 const MIGRATED_KEY = 'warm_ledger_sqlite_migrated_v1'
@@ -328,21 +329,29 @@ export const sqliteBackend = {
     return { transactions, categories, budgets, templates, recurringRules }
   },
   /** 全量覆盖：清空 + 重写在单个事务内，失败自动回滚，绝不丢数据 */
-  async replaceAllData({ transactions, categories, budgets, templates, recurringRules }) {
-    const items = [
-      { statement: 'DELETE FROM transactions' },
-      { statement: 'DELETE FROM categories' },
-      { statement: 'DELETE FROM budgets' },
-      { statement: 'DELETE FROM templates' },
-      { statement: 'DELETE FROM recurringRules' },
-      ...(categories || []).map((r) => buildSetItem('categories', r, CAT_COLS)),
-      ...(transactions || []).map((r) => buildSetItem('transactions', r, TX_COLS)),
-      ...(budgets || []).map((r) => buildSetItem('budgets', r, BUDGET_COLS)),
-      ...(templates || []).map((r) => buildSetItem('templates', r, TPL_COLS)),
-      ...(recurringRules || []).map((r) => buildSetItem('recurringRules', r, RULE_COLS))
-    ]
-    await executeSetAtomic(items)
+  async replaceAllData(data) {
+    await executeSetAtomic(buildReplaceAllSet(data))
   }
+}
+
+/**
+ * 构建 executeSet 项数组（导出供烟雾测试）。
+ * 注意：Android 原生 Database.java 强取 row.getJSONArray("values")，
+ * 因此每条语句必须显式携带 values 数组（空语句也要 values: []），否则抛 JSONException。
+ */
+export function buildReplaceAllSet({ transactions, categories, budgets, templates, recurringRules }) {
+  return [
+    { statement: 'DELETE FROM transactions', values: [] },
+    { statement: 'DELETE FROM categories', values: [] },
+    { statement: 'DELETE FROM budgets', values: [] },
+    { statement: 'DELETE FROM templates', values: [] },
+    { statement: 'DELETE FROM recurringRules', values: [] },
+    ...(categories || []).map((r) => buildSetItem('categories', r, CAT_COLS)),
+    ...(transactions || []).map((r) => buildSetItem('transactions', r, TX_COLS)),
+    ...(budgets || []).map((r) => buildSetItem('budgets', r, BUDGET_COLS)),
+    ...(templates || []).map((r) => buildSetItem('templates', r, TPL_COLS)),
+    ...(recurringRules || []).map((r) => buildSetItem('recurringRules', r, RULE_COLS))
+  ]
 }
 
 // ===== IndexedDB → SQLite 无损自动迁移 =====
@@ -350,8 +359,7 @@ export const sqliteBackend = {
 async function migrateFromDexieIfNeeded(conn) {
   if (localStorage.getItem(MIGRATED_KEY)) return
   try {
-    // 动态引入 Dexie，读取 WebView IndexedDB 中的历史数据
-    const { db } = await import('./index')
+    // 读取 WebView IndexedDB 中的历史数据（顶部静态引入的 Dexie 实例）
     const [dexieTxs, dexieCats, dexieBudgets, dexieTpls, dexieRules] = await Promise.all([
       db.transactions.toArray(),
       db.categories.toArray(),

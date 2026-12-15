@@ -28,7 +28,7 @@ import BillImportModal from '../components/BillImportModal.vue'
 import PrivacyLockModal from '../components/PrivacyLockModal.vue'
 import { ICON_OPTIONS, COLOR_PRESETS } from '../constants/icons'
 import { useLedger, showToast } from '../composables/useLedger'
-import { usePrivacyLock } from '../composables/usePrivacyLock'
+import { usePrivacyLock, armAutoLockBypass } from '../composables/usePrivacyLock'
 import { useBackClose } from '../composables/useBackClose'
 import { exportJsonBackup, importJsonBackup, exportCsvBills, getLastBackupAt } from '../utils/backup'
 import { parseBillFile } from '../utils/billImporter'
@@ -114,12 +114,25 @@ async function applyReminderTime(hour = reminderHour.value, minute = reminderMin
   }
 }
 
+// 步进连点防抖：UI 时间即时更新，停手 400ms 后统一写入配置、调度通知并只提示一次
+let reminderApplyTimer = null
+
+function queueReminderApply(hour, minute) {
+  reminderHour.value = hour
+  reminderMinute.value = minute
+  if (reminderApplyTimer) clearTimeout(reminderApplyTimer)
+  reminderApplyTimer = setTimeout(() => {
+    reminderApplyTimer = null
+    applyReminderTime(reminderHour.value, reminderMinute.value)
+  }, 400)
+}
+
 function adjustReminderHour(delta) {
-  applyReminderTime((reminderHour.value + delta + 24) % 24, reminderMinute.value)
+  queueReminderApply((reminderHour.value + delta + 24) % 24, reminderMinute.value)
 }
 
 function adjustReminderMinute(delta) {
-  applyReminderTime(reminderHour.value, (reminderMinute.value + delta + 60) % 60)
+  queueReminderApply(reminderHour.value, (reminderMinute.value + delta + 60) % 60)
 }
 
 const reminderPresets = [
@@ -131,6 +144,11 @@ const reminderPresets = [
 ]
 
 async function onToggleReminder() {
+  // 清理待执行的防抖写入，避免关开关后 400ms 内被旧定时器再次写盘
+  if (reminderApplyTimer) {
+    clearTimeout(reminderApplyTimer)
+    reminderApplyTimer = null
+  }
   const next = !reminderEnabled.value
   // 仅开启时校验/申请系统通知权限；关闭永不卡死
   if (next) {
@@ -332,6 +350,9 @@ function clearDragState() {
 
 onDeactivated(clearDragState)
 onBeforeUnmount(clearDragState)
+onBeforeUnmount(() => {
+  if (reminderApplyTimer) clearTimeout(reminderApplyTimer)
+})
 
 // 拖动项跟随指针，其余项按目标位置让位
 function dragItemStyle(idx) {
@@ -483,15 +504,28 @@ const billImportResult = ref(null)
 
 function triggerImport(mode = 'merge') {
   if (mode === 'overwrite') {
-    if (!window.confirm('全量覆盖会清空本机现有账单并替换为备份文件中的数据，确定继续吗？')) {
-      return
-    }
+    // 手账风确认弹窗替代原生 window.confirm
+    openConfirm(
+      {
+        title: '全量覆盖恢复',
+        message: '将清空本机现有账单并完整替换为备份文件中的数据，此操作不可撤销，确定继续吗？'
+      },
+      () => openJsonFilePicker('overwrite')
+    )
+    return
   }
+  openJsonFilePicker(mode)
+}
+
+// 统一文件选择器入口：系统文件选择器会把 App 顶到后台，先挂起隐私锁防误锁
+function openJsonFilePicker(mode = 'merge') {
+  armAutoLockBypass()
   jsonImportMode.value = mode
   fileInputEl.value?.click()
 }
 
 function triggerBillImport() {
+  armAutoLockBypass()
   billFileInputEl.value?.click()
 }
 
@@ -541,9 +575,42 @@ async function handleExportCsv() {
 }
 
 async function handleClearAll() {
-  if (!window.confirm('确定清空所有账单记录吗？建议先导出 JSON 备份。')) return
-  await clearAllTransactions()
+  openConfirm(
+    {
+      title: '清空所有账单',
+      message: '确定清空所有账单记录吗？建议先导出 JSON 备份，清空后可通过备份恢复。'
+    },
+    () => clearAllTransactions()
+  )
 }
+
+// ===== 手账风确认弹窗（支持系统返回键取消） =====
+const confirmOpen = ref(false)
+const confirmTitle = ref('')
+const confirmMessage = ref('')
+const confirmDanger = ref(true)
+let confirmHandler = null
+
+function openConfirm({ title, message, danger = true }, onOk) {
+  confirmTitle.value = title
+  confirmMessage.value = message
+  confirmDanger.value = danger
+  confirmHandler = onOk
+  confirmOpen.value = true
+}
+
+function closeConfirm() {
+  confirmOpen.value = false
+  confirmHandler = null
+}
+
+function onConfirmOk() {
+  const handler = confirmHandler
+  closeConfirm()
+  handler?.()
+}
+
+useBackClose(confirmOpen, closeConfirm)
 </script>
 
 <template>
@@ -1404,6 +1471,37 @@ async function handleClearAll() {
               "
             >
               {{ d }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- 手账风确认弹窗（替代原生 window.confirm，支持返回键取消） -->
+    <Teleport to="body">
+      <div
+        v-if="confirmOpen"
+        class="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#2E251F]/40 backdrop-blur-[2px] p-0 sm:p-4"
+        @click.self="closeConfirm"
+      >
+        <div class="w-full max-w-[430px] bg-[#FAF7F2] rounded-t-[28px] sm:rounded-[28px] shadow-2xl overflow-hidden safe-bottom">
+          <div class="px-5 pt-5 pb-3 space-y-2">
+            <h3 class="text-sm font-bold text-[#3D352E]">{{ confirmTitle }}</h3>
+            <p class="text-xs text-[#8C7E72] leading-relaxed">{{ confirmMessage }}</p>
+          </div>
+          <div class="flex gap-2 px-5 pb-5">
+            <button
+              class="flex-1 py-2.5 rounded-2xl bg-[#F3ECE2] text-xs font-semibold text-[#6B5D52] active:scale-95 transition"
+              @click="closeConfirm"
+            >
+              取消
+            </button>
+            <button
+              class="flex-1 py-2.5 rounded-2xl text-xs font-semibold text-white active:scale-95 transition"
+              :class="confirmDanger ? 'bg-[#D95D5D]' : 'bg-[#D97757]'"
+              @click="onConfirmOk"
+            >
+              确定
             </button>
           </div>
         </div>

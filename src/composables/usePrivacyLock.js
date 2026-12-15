@@ -87,7 +87,14 @@ function handleVisibilityChange() {
 
 // 原生 App 仅绑定 appStateChange（替代不稳定的 WebView visibilitychange），Web 端仍用 visibilitychange
 let appStateBound = false
+// 当前存活的文件选择器守卫释放回调（回到前台时联动解除）
+let activeBypassRelease = null
+
 function handleAppStateChange({ isActive }) {
+  // 回到前台时优先联动释放 bypass 守卫（不依赖 WebView window.focus）
+  if (isActive && activeBypassRelease) {
+    activeBypassRelease()
+  }
   if (!enabled.value) return
   if (autoLockSuspendCount > 0) return // 守卫期间不记录隐藏时间，避免返回后误锁
   if (!isActive) {
@@ -117,6 +124,36 @@ export async function runWithoutAutoLock(asyncFn) {
       autoLockSuspendCount = Math.max(0, autoLockSuspendCount - 1)
     }, 1000)
   }
+}
+
+/**
+ * 无法用 await 包裹的系统弹窗守卫（如 <input type="file"> 文件选择器）：
+ * 调用后立即挂起自动锁，窗口重新获得焦点 1 秒后、appStateChange 回到前台时，
+ * 或超时（默认 60 秒，手机文件管理器找账单文件常超 15 秒）后自动解除
+ */
+export function armAutoLockBypass(timeoutMs = 60000) {
+  if (!isNativeApp()) return
+  // 重复调用先释放上一次守卫，避免挂起计数叠加泄漏
+  if (activeBypassRelease) activeBypassRelease()
+
+  autoLockSuspendCount += 1
+  let released = false
+
+  const release = () => {
+    if (released) return
+    released = true
+    clearTimeout(timer)
+    window.removeEventListener('focus', onFocus)
+    if (activeBypassRelease === release) activeBypassRelease = null
+    setTimeout(() => {
+      autoLockSuspendCount = Math.max(0, autoLockSuspendCount - 1)
+    }, 1000)
+  }
+
+  const onFocus = () => setTimeout(release, 1000)
+  const timer = setTimeout(release, timeoutMs)
+  window.addEventListener('focus', onFocus)
+  activeBypassRelease = release
 }
 
 export function usePrivacyLock() {

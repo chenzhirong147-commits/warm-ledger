@@ -59,23 +59,34 @@ async function cancelById(id) {
   await LocalNotifications.cancel({ notifications: [{ id }] })
 }
 
-/** 设定每日固定时间重复提醒（如每晚 21:00） */
-export async function scheduleDailyReminder({ enabled, hour, minute }) {
-  if (!isNativeApp()) return
-  await cancelById(DAILY_REMINDER_ID)
-  if (!enabled) return
+/** 串行队列：连续触发 cancel+schedule 时按序执行，杜绝并发桥接竞态 */
+let scheduleQueue = Promise.resolve()
 
-  await LocalNotifications.schedule({
-    notifications: [
-      {
-        id: DAILY_REMINDER_ID,
-        title: '今天花钱了吗？',
-        body: '花 3 秒记一笔吧，暖账等你',
-        schedule: { on: { hour, minute }, repeats: true, allowWhileIdle: true },
-        channelId: CHANNEL_ID,
-        extra: { type: 'daily' }
-      }
-    ]
+function enqueueSchedule(task) {
+  const next = scheduleQueue.then(task, task)
+  scheduleQueue = next.catch(() => {})
+  return next
+}
+
+/** 设定每日固定时间重复提醒（如每晚 21:00），多次快速调用自动串行 */
+export function scheduleDailyReminder({ enabled, hour, minute }) {
+  if (!isNativeApp()) return Promise.resolve()
+  return enqueueSchedule(async () => {
+    await cancelById(DAILY_REMINDER_ID)
+    if (!enabled) return
+
+    await LocalNotifications.schedule({
+      notifications: [
+        {
+          id: DAILY_REMINDER_ID,
+          title: '今天花钱了吗？',
+          body: '花 3 秒记一笔吧，暖账等你',
+          schedule: { on: { hour, minute }, repeats: true, allowWhileIdle: true },
+          channelId: CHANNEL_ID,
+          extra: { type: 'daily' }
+        }
+      ]
+    })
   })
 }
 
