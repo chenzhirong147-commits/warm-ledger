@@ -15,7 +15,8 @@ import {
   CalendarDays,
   Plus,
   Lock,
-  Download
+  Download,
+  Flame
 } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
@@ -63,6 +64,7 @@ const monthPickerOpen = ref(false)
 const dayPickerOpen = ref(false)
 const rangePickerTarget = ref('') // '' | 'start' | 'end'
 const searchKeyword = ref('')
+const searchScope = ref('month') // 'month' 仅本月 | 'all' 跨全部历史
 const filterType = ref('all') // 'all' | 'expense' | 'income'
 const filterCategoryId = ref('')
 const showFilters = ref(false)
@@ -93,7 +95,11 @@ const budgetPercent = computed(() => {
 const filteredTransactions = computed(() => {
   const kw = searchKeyword.value.trim().toLowerCase()
   const useCustomRange = Boolean(rangeStart.value || rangeEnd.value)
-  const source = useCustomRange ? transactions.value : monthTransactions.value
+  const source = useCustomRange
+    ? transactions.value
+    : searchScope.value === 'all'
+      ? transactions.value
+      : monthTransactions.value
 
   return source.filter((tx) => {
     if (selectedDay.value && tx.date !== selectedDay.value) return false
@@ -104,7 +110,12 @@ const filteredTransactions = computed(() => {
     if (kw) {
       const catName = categoryMap.value.get(tx.categoryId)?.name || ''
       const note = tx.note || ''
-      if (!catName.toLowerCase().includes(kw) && !note.toLowerCase().includes(kw)) {
+      const tags = Array.isArray(tx.tags) ? tx.tags.join(' ') : ''
+      if (
+        !catName.toLowerCase().includes(kw) &&
+        !note.toLowerCase().includes(kw) &&
+        !tags.toLowerCase().includes(kw)
+      ) {
         return false
       }
     }
@@ -170,11 +181,30 @@ function handleDismissBackup() {
 }
 
 watch(
-  [selectedMonth, searchKeyword, filterType, filterCategoryId, selectedDay, rangeStart, rangeEnd],
+  [selectedMonth, searchKeyword, searchScope, filterType, filterCategoryId, selectedDay, rangeStart, rangeEnd],
   () => {
     visibleCount.value = PAGE_SIZE
   }
 )
+
+// 连续记账天数：从今天（或昨天）起逐日回推有账单记录的连续天数
+const streakDays = computed(() => {
+  const dates = new Set(transactions.value.map((t) => t.date))
+  if (!dates.size) return 0
+  const key = (dt) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+  const cursor = new Date()
+  if (!dates.has(key(cursor))) {
+    cursor.setDate(cursor.getDate() - 1)
+    if (!dates.has(key(cursor))) return 0
+  }
+  let streak = 0
+  while (dates.has(key(cursor))) {
+    streak++
+    cursor.setDate(cursor.getDate() - 1)
+  }
+  return streak
+})
 
 const paginatedTransactions = computed(() =>
   filteredTransactions.value.slice(0, visibleCount.value)
@@ -309,6 +339,7 @@ function onSelectRangeDate(val) {
 
 function resetFilters() {
   searchKeyword.value = ''
+  searchScope.value = 'month'
   filterType.value = 'all'
   filterCategoryId.value = ''
   selectedDay.value = ''
@@ -335,6 +366,14 @@ function resetFilters() {
         >
           <Lock :size="13" />
         </button>
+        <div
+          v-if="streakDays > 0"
+          class="px-2.5 py-1 rounded-full bg-[#FCEEE8] text-[#D97757] text-[10px] font-semibold inline-flex items-center gap-1 num-font shrink-0"
+          title="连续记账天数"
+        >
+          <Flame :size="12" />
+          连记 {{ streakDays }} 天
+        </div>
       </div>
 
       <div class="inline-flex items-center gap-1 bg-[#FFFDF9] border border-[#EDE4D8] rounded-full px-1.5 py-1 shadow-2xs">
@@ -529,10 +568,20 @@ function resetFilters() {
             <input
               v-model="searchKeyword"
               type="text"
-              placeholder="搜索备注或分类..."
-              class="w-full bg-transparent text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none"
+              :placeholder="searchScope === 'all' ? '搜索全部历史账单...' : '搜索本月备注或分类...'"
+              class="w-full min-w-0 bg-transparent text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none"
             />
-            <button v-if="searchKeyword" class="text-[#A09183]" @click="searchKeyword = ''">
+            <!-- 搜索范围切换：本月 / 全部历史 -->
+            <button
+              v-if="searchKeyword"
+              type="button"
+              class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold transition active:scale-95"
+              :class="searchScope === 'all' ? 'bg-[#D97757] text-white' : 'bg-[#F3ECE2] text-[#7A6C60]'"
+              @click="searchScope = searchScope === 'month' ? 'all' : 'month'"
+            >
+              {{ searchScope === 'all' ? '全部' : '本月' }}
+            </button>
+            <button v-if="searchKeyword" class="text-[#A09183] shrink-0" @click="searchKeyword = ''">
               <X :size="14" />
             </button>
           </div>

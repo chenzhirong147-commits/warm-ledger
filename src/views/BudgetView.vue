@@ -40,6 +40,19 @@ const totalPercent = computed(() => {
 
 const totalRemaining = computed(() => totalBudget.value - totalSpent.value)
 
+// 今日安全额度：总预算剩余 ÷ 本月剩余天数（含今天），仅当月且已设总预算时展示
+const remainingDaysInMonth = computed(() => {
+  if (selectedMonth.value !== getCurrentMonthStr()) return 0
+  const [y, m] = selectedMonth.value.split('-').map(Number)
+  const daysInMonth = new Date(y, m, 0).getDate()
+  return daysInMonth - new Date().getDate() + 1
+})
+
+const todaySafeSpend = computed(() => {
+  if (!remainingDaysInMonth.value || !totalBudget.value) return null
+  return Math.max(0, totalRemaining.value / remainingDaysInMonth.value)
+})
+
 const spentByCategory = computed(() => {
   const map = new Map()
   for (const tx of monthExpenseTx.value) {
@@ -189,6 +202,17 @@ function barColor(percent) {
             :class="barColor(totalPercent)"
             :style="{ width: `${Math.min(totalPercent, 100)}%` }"
           />
+        </div>
+
+        <!-- 今日安全额度（仅当月展示） -->
+        <div
+          v-if="todaySafeSpend !== null"
+          class="flex items-center justify-between text-xs num-font"
+        >
+          <span class="text-[#8C7E72]">
+            今日还可花 <b class="text-[#D97757] font-bold">¥{{ formatMoney(todaySafeSpend) }}</b>
+          </span>
+          <span class="text-[#9A8B7E]">本月剩余 {{ remainingDaysInMonth }} 天</span>
         </div>
 
         <div class="flex items-center justify-between text-xs">

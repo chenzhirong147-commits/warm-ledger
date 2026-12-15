@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown } from 'lucide-vue-next'
+import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown, Plus } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
@@ -268,6 +268,36 @@ async function pressSubmit() {
   goBack()
 }
 
+// 连续记账：保存当前笔后清空金额与备注，停留在记账页继续录入
+async function saveAndContinue() {
+  if (hasOperator.value) {
+    const res = evaluateExpr(expr.value)
+    expr.value = res > 0 ? String(res) : '0'
+    return
+  }
+  const amount = evaluateExpr(expr.value)
+  if (amount <= 0) {
+    showToast('请输入大于 0 的金额')
+    return
+  }
+  if (!categoryId.value) {
+    showToast('请选择一个分类')
+    return
+  }
+  await saveTransaction({
+    type: type.value,
+    amount,
+    categoryId: categoryId.value,
+    date: date.value,
+    note: note.value
+  })
+  showToast('记账成功，可继续记下一笔')
+  hapticSuccess()
+  note.value = ''
+  expr.value = '0'
+  isKeypadOpen.value = true
+}
+
 async function handleDelete() {
   if (!editingTx.value?.id) return
   isDeleting = true
@@ -505,6 +535,16 @@ async function handleDelete() {
             @click="pressSubmit"
           >
             {{ hasOperator ? '=' : '完成' }}
+          </button>
+
+          <!-- 连续记账：仅新增模式显示，保存后停留在本页继续录入 -->
+          <button
+            v-if="!editingTx"
+            class="col-span-4 h-10 -mt-0.5 rounded-2xl bg-[#FFFDF9] border border-[#E6DACB] text-xs font-semibold text-[#D97757] active:scale-[0.98] transition inline-flex items-center justify-center gap-1.5"
+            @click="saveAndContinue"
+          >
+            <Plus :size="14" />
+            保存并再记一笔
           </button>
         </div>
       </div>
