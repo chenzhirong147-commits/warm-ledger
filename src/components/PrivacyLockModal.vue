@@ -1,8 +1,9 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { Lock, Delete, X, ShieldCheck } from 'lucide-vue-next'
+import { Lock, Delete, X, ShieldCheck, Fingerprint } from 'lucide-vue-next'
 import { usePrivacyLock } from '../composables/usePrivacyLock'
 import { showToast } from '../composables/useLedger'
+import { isNativeApp } from '../platform/native'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -11,15 +12,33 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'done'])
 
-const { setPin, verifyPin, unlockWithPin, disableLock, lockUntil } = usePrivacyLock()
+const { setPin, verifyPin, unlockWithPin, unlockWithBiometric, disableLock, lockUntil, biometricEnabled } = usePrivacyLock()
 
 const pin = ref('')
 const step = ref(1) // setup: 1=输新密码 2=确认; change: 1=验原密码 2=输新密码 3=确认
 const firstNewPin = ref('')
 const errorMsg = ref('')
 const shaking = ref(false)
+const biometricBusy = ref(false)
 const cooldownSec = ref(0)
 let cooldownTimer = null
+
+// 解锁态且已开启生物识别：弹窗打开时自动唤起一次指纹/面容
+async function tryBiometric() {
+  if (biometricBusy.value) return
+  biometricBusy.value = true
+  errorMsg.value = ''
+  const res = await unlockWithBiometric()
+  biometricBusy.value = false
+  if (res.ok) {
+    pin.value = ''
+    emit('done')
+  } else if (res.canceled) {
+    errorMsg.value = '已取消生物识别，可输入 PIN 或重试'
+  } else if (res.error) {
+    errorMsg.value = '生物识别未通过，请输入 PIN 解锁'
+  }
+}
 
 function startCooldownTicker() {
   if (cooldownTimer) clearInterval(cooldownTimer)
@@ -48,6 +67,10 @@ watch(
     errorMsg.value = ''
     shaking.value = false
     startCooldownTicker()
+    // 仅解锁场景自动唤起生物识别（Web 端不可用）
+    if (props.mode === 'unlock' && isNativeApp() && biometricEnabled.value) {
+      setTimeout(() => tryBiometric(), 350)
+    }
   },
   { immediate: true }
 )
@@ -256,7 +279,18 @@ function pressBackspace() {
               {{ n }}
             </button>
 
-            <div />
+            <!-- 生物识别入口：仅在解锁态且已开启指纹/面容时显示 -->
+            <button
+              v-if="mode === 'unlock' && biometricEnabled"
+              type="button"
+              class="h-16 rounded-full flex items-center justify-center text-[#D97757] active:bg-[#FCEEE8] transition disabled:opacity-40"
+              aria-label="指纹解锁"
+              :disabled="cooldownSec > 0 || biometricBusy"
+              @click="tryBiometric"
+            >
+              <Fingerprint :size="24" />
+            </button>
+            <div v-else />
 
             <button
               type="button"

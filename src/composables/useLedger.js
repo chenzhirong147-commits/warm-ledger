@@ -1,5 +1,6 @@
 import { ref, computed } from 'vue'
-import { db, ensureSeedData } from '../db'
+import { storage, ensureSeedData } from '../db/storage'
+import { syncRecurringNotifications } from '../platform/notifications'
 import { getCurrentMonthStr, getTodayStr, getDaysInMonth, toDateStr } from '../utils/format'
 
 const initialized = ref(false)
@@ -32,29 +33,24 @@ export function triggerToastAction() {
 }
 
 async function reloadTransactions() {
-  // 利用 IndexedDB date 索引倒序读取，减少排序开销
-  const txs = await db.transactions.orderBy('date').reverse().toArray()
-  transactions.value = txs.sort((a, b) => {
-    if (a.date !== b.date) return b.date.localeCompare(a.date)
-    return (b.createdAt || 0) - (a.createdAt || 0)
-  })
+  // 仓储层已按 date/createdAt 排序返回
+  transactions.value = await storage.getTransactionsByDateDesc()
 }
 
 async function reloadCategories() {
-  const cats = await db.categories.orderBy('sortOrder').toArray()
-  categories.value = cats
+  categories.value = await storage.getCategoriesByOrder()
 }
 
 async function reloadBudgets() {
-  budgets.value = await db.budgets.toArray()
+  budgets.value = await storage.getBudgets()
 }
 
 async function reloadTemplates() {
-  templates.value = await db.templates.orderBy('sortOrder').toArray()
+  templates.value = await storage.getTemplatesByOrder()
 }
 
 async function reloadRecurringRules() {
-  recurringRules.value = await db.recurringRules.toArray()
+  recurringRules.value = await storage.getRecurringRules()
 }
 
 async function reloadAll() {
@@ -138,9 +134,9 @@ export function useLedger() {
       createdAt: payload.createdAt || Date.now()
     }
     if (payload.id) {
-      await db.transactions.put({ ...record, id: payload.id })
+      await storage.putTransaction({ ...record, id: payload.id })
     } else {
-      await db.transactions.add(record)
+      await storage.addTransaction(record)
     }
     await reloadTransactions()
   }
@@ -156,15 +152,15 @@ export function useLedger() {
       note: (item.note || '').trim().slice(0, 100),
       createdAt: baseTime - idx
     }))
-    await db.transactions.bulkAdd(records)
+    await storage.bulkAddTransactions(records)
     await reloadTransactions()
     return records.length
   }
 
   async function deleteTransaction(id, withUndo = true) {
-    const existing = await db.transactions.get(id)
+    const existing = await storage.getTransaction(id)
     if (!existing) return
-    await db.transactions.delete(id)
+    await storage.deleteTransaction(id)
     await reloadTransactions()
 
     if (withUndo) {
@@ -173,7 +169,7 @@ export function useLedger() {
         {
           label: '撤销',
           handler: async () => {
-            await db.transactions.put(existing)
+            await storage.putTransaction(existing)
             await reloadTransactions()
             showToast('已恢复该笔账单')
           }
@@ -184,7 +180,7 @@ export function useLedger() {
   }
 
   async function duplicateTransaction(tx) {
-    await db.transactions.add({
+    await storage.addTransaction({
       type: tx.type,
       amount: Number(tx.amount),
       categoryId: tx.categoryId,
@@ -220,7 +216,7 @@ export function useLedger() {
         ? Math.max(...sameType.map((c) => c.sortOrder || 0)) + 1
         : 1
 
-    await db.categories.put({
+    await storage.putCategory({
       id,
       name: cat.name.trim(),
       type: cat.type,
@@ -250,15 +246,15 @@ export function useLedger() {
       .map((c) => updatedMap.get(c.id) || c)
       .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
 
-    await db.categories.bulkPut(updated)
+    await storage.bulkPutCategories(updated)
     await reloadCategories()
   }
 
   async function deleteCategory(id) {
     const [txCount, tplCount, ruleCount] = await Promise.all([
-      db.transactions.where('categoryId').equals(id).count(),
-      db.templates.filter((t) => t.categoryId === id).count(),
-      db.recurringRules.filter((r) => r.categoryId === id).count()
+      storage.countTransactionsByCategory(id),
+      storage.countTemplatesByCategory(id),
+      storage.countRulesByCategory(id)
     ])
     if (txCount > 0) {
       throw new Error(`该分类下已有 ${txCount} 条账单记录，无法直接删除`)
@@ -266,13 +262,13 @@ export function useLedger() {
     if (tplCount > 0 || ruleCount > 0) {
       throw new Error('该分类仍被快捷模板或周期账单使用，请先修改对应模板或规则')
     }
-    await db.categories.delete(id)
+    await storage.deleteCategory(id)
     await reloadCategories()
   }
 
   async function setTotalBudget(amount) {
     const num = Math.max(0, Math.round(Number(amount) * 100) / 100)
-    await db.budgets.put({ id: 'total', scope: 'total', categoryId: '', amount: num })
+    await storage.putBudget({ id: 'total', scope: 'total', categoryId: '', amount: num })
     await reloadBudgets()
   }
 
@@ -280,9 +276,9 @@ export function useLedger() {
     const num = Math.max(0, Math.round(Number(amount) * 100) / 100)
     const id = `cat_${categoryId}`
     if (num <= 0) {
-      await db.budgets.delete(id)
+      await storage.deleteBudget(id)
     } else {
-      await db.budgets.put({ id, scope: 'category', categoryId, amount: num })
+      await storage.putBudget({ id, scope: 'category', categoryId, amount: num })
     }
     await reloadBudgets()
   }
@@ -297,15 +293,15 @@ export function useLedger() {
       sortOrder: tpl.sortOrder || templates.value.length + 1
     }
     if (tpl.id) {
-      await db.templates.put({ ...record, id: tpl.id })
+      await storage.putTemplate({ ...record, id: tpl.id })
     } else {
-      await db.templates.add(record)
+      await storage.addTemplate(record)
     }
     await reloadTemplates()
   }
 
   async function deleteTemplate(id) {
-    await db.templates.delete(id)
+    await storage.deleteTemplate(id)
     await reloadTemplates()
   }
 
@@ -321,38 +317,40 @@ export function useLedger() {
       lastProcessedMonth: rule.lastProcessedMonth || ''
     }
     if (rule.id) {
-      await db.recurringRules.put({ ...record, id: rule.id })
+      await storage.putRecurringRule({ ...record, id: rule.id })
     } else {
-      await db.recurringRules.add(record)
+      await storage.addRecurringRule(record)
     }
     await reloadRecurringRules()
+    // 周期规则变更后同步系统本地提醒（Web 端 no-op）
+    syncRecurringNotifications(recurringRules.value).catch(() => {})
   }
 
   async function deleteRecurringRule(id) {
-    await db.recurringRules.delete(id)
+    await storage.deleteRecurringRule(id)
     await reloadRecurringRules()
+    syncRecurringNotifications(recurringRules.value).catch(() => {})
   }
 
   async function confirmPendingRecurring(rule) {
     const currentMonth = getCurrentMonthStr()
-    await db.transaction('rw', db.transactions, db.recurringRules, async () => {
-      await db.transactions.add({
-        type: rule.type,
-        amount: rule.amount,
-        categoryId: rule.categoryId,
-        date: rule.dueDate || getTodayStr(),
-        note: rule.note || `${rule.name}（周期入账）`,
-        createdAt: Date.now()
-      })
-      await db.recurringRules.update(rule.id, { lastProcessedMonth: currentMonth })
+    // 原生 SQLite 无跨表事务，采用先入账后标记的顺序保证不丢账单
+    await storage.addTransaction({
+      type: rule.type,
+      amount: rule.amount,
+      categoryId: rule.categoryId,
+      date: rule.dueDate || getTodayStr(),
+      note: rule.note || `${rule.name}（周期入账）`,
+      createdAt: Date.now()
     })
+    await storage.updateRecurringRule(rule.id, { lastProcessedMonth: currentMonth })
     await Promise.all([reloadTransactions(), reloadRecurringRules()])
     showToast(`已入账：${rule.name}`)
   }
 
   async function skipPendingRecurring(rule) {
     const currentMonth = getCurrentMonthStr()
-    await db.recurringRules.update(rule.id, { lastProcessedMonth: currentMonth })
+    await storage.updateRecurringRule(rule.id, { lastProcessedMonth: currentMonth })
     await reloadRecurringRules()
     showToast(`本月已跳过：${rule.name}`)
   }
@@ -379,17 +377,17 @@ export function useLedger() {
       { type: 'expense', amount: 26, categoryId: 'exp_food', date: mkDate(0), note: '今日午餐轻食', createdAt: Date.now() - 100000 }
     ]
 
-    await db.transactions.bulkAdd(demoTx)
-    await db.budgets.bulkPut([
+    await storage.bulkAddTransactions(demoTx)
+    await storage.bulkPutBudgets([
       { id: 'total', scope: 'total', categoryId: '', amount: 4500 },
       { id: 'cat_exp_food', scope: 'category', categoryId: 'exp_food', amount: 1200 },
       { id: 'cat_exp_drink', scope: 'category', categoryId: 'exp_drink', amount: 300 },
       { id: 'cat_exp_shop', scope: 'category', categoryId: 'exp_shop', amount: 600 }
     ])
 
-    const rulesCount = await db.recurringRules.count()
+    const rulesCount = await storage.countRecurringRules()
     if (rulesCount === 0) {
-      await db.recurringRules.add({
+      await storage.addRecurringRule({
         name: '手机话费套餐',
         type: 'expense',
         amount: 59,
@@ -406,7 +404,7 @@ export function useLedger() {
   }
 
   async function clearAllTransactions() {
-    await db.transactions.clear()
+    await storage.clearTransactions()
     await reloadAll()
     showToast('已清空所有账单记录')
   }

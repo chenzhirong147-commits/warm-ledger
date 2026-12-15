@@ -1,8 +1,12 @@
 import { ref, computed } from 'vue'
+import { App } from '@capacitor/app'
+import { isNativeApp } from '../platform/native'
+import { verifyBiometric } from '../platform/biometric'
 
 const STORAGE_KEY = 'warm_ledger_privacy_lock_v1'
 
 const enabled = ref(false)
+const biometricEnabled = ref(false) // 指纹/面容解锁（需先开启 PIN 作为兜底）
 const autoLockMinutes = ref(1) // 0=立即, 1=1分钟, 5=5分钟, -1=仅重新打开时锁
 const isLocked = ref(false)
 const storedSalt = ref('')
@@ -30,6 +34,7 @@ function writeConfig() {
     STORAGE_KEY,
     JSON.stringify({
       enabled: enabled.value,
+      biometricEnabled: biometricEnabled.value,
       autoLockMinutes: autoLockMinutes.value,
       salt: storedSalt.value,
       hash: storedHash.value
@@ -79,6 +84,21 @@ function handleVisibilityChange() {
   }
 }
 
+// 原生 App 内用 appStateChange 替代不稳定的 WebView visibilitychange
+let appStateBound = false
+function handleAppStateChange({ isActive }) {
+  if (!enabled.value) return
+  if (!isActive) {
+    lastHiddenAt = Date.now()
+  } else if (lastHiddenAt > 0 && autoLockMinutes.value >= 0) {
+    const elapsedMs = Date.now() - lastHiddenAt
+    if (elapsedMs >= autoLockMinutes.value * 60000) {
+      isLocked.value = true
+    }
+    lastHiddenAt = 0
+  }
+}
+
 export function usePrivacyLock() {
   function initLock() {
     const cfg = readConfig()
@@ -88,15 +108,22 @@ export function usePrivacyLock() {
       storedHash.value = cfg.hash
       autoLockMinutes.value =
         typeof cfg.autoLockMinutes === 'number' ? cfg.autoLockMinutes : 1
+      biometricEnabled.value = Boolean(cfg.biometricEnabled)
       isLocked.value = true
     } else {
       enabled.value = false
+      biometricEnabled.value = false
       isLocked.value = false
     }
 
     if (!visibilityBound && typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibilityChange)
       visibilityBound = true
+    }
+
+    if (!appStateBound && isNativeApp()) {
+      App.addListener('appStateChange', handleAppStateChange)
+      appStateBound = true
     }
   }
 
@@ -144,8 +171,27 @@ export function usePrivacyLock() {
     return res
   }
 
+  async function unlockWithBiometric() {
+    if (!enabled.value || !biometricEnabled.value) {
+      return { ok: false, error: '未启用生物识别' }
+    }
+    const res = await verifyBiometric('解锁暖账')
+    if (res.ok) {
+      failedCount.value = 0
+      lockUntil.value = 0
+      isLocked.value = false
+    }
+    return res
+  }
+
+  function setBiometricEnabled(val) {
+    biometricEnabled.value = Boolean(val)
+    writeConfig()
+  }
+
   function disableLock() {
     enabled.value = false
+    biometricEnabled.value = false
     isLocked.value = false
     storedSalt.value = ''
     storedHash.value = ''
@@ -167,6 +213,7 @@ export function usePrivacyLock() {
 
   return {
     enabled,
+    biometricEnabled,
     autoLockMinutes,
     isLocked,
     lockUntil,
@@ -175,6 +222,8 @@ export function usePrivacyLock() {
     setPin,
     verifyPin,
     unlockWithPin,
+    unlockWithBiometric,
+    setBiometricEnabled,
     disableLock,
     setAutoLockMinutes,
     lockNow

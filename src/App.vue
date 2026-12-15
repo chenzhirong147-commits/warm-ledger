@@ -1,25 +1,36 @@
 <script setup>
 import { onMounted } from 'vue'
-import { RouterView } from 'vue-router'
+import { RouterView, useRouter } from 'vue-router'
 import PrivacyLockModal from './components/PrivacyLockModal.vue'
 import { useLedger, triggerToastAction } from './composables/useLedger'
 import { usePrivacyLock } from './composables/usePrivacyLock'
+import { initNativeShell, isNativeApp } from './platform/native'
+import { bindNotificationTap } from './platform/notifications'
 
 const { init, toastMessage, toastAction } = useLedger()
 const { isLocked, initLock } = usePrivacyLock()
+const router = useRouter()
 
 onMounted(() => {
+  initNativeShell(router)
+  bindNotificationTap(router)
   initLock()
   init()
 })
+
+// 原生 App 铺满全屏（无桌面预览圆角相框），并适配状态栏安全区
+const shellClass = isNativeApp()
+  ? 'w-full h-dvh journal-paper flex flex-col relative overflow-hidden'
+  : 'w-full max-w-[430px] h-dvh sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[36px] sm:shadow-[0_24px_60px_-15px_rgba(92,68,46,0.22)] sm:ring-1 sm:ring-[#DFD2C0] journal-paper flex flex-col relative overflow-hidden'
+const shellStyle = isNativeApp()
+  ? { paddingTop: 'env(safe-area-inset-top, 0px)' }
+  : null
 </script>
 
 <template>
-  <div class="min-h-dvh flex items-center justify-center bg-gradient-to-br from-[#F1E9DD] via-[#EBE1D3] to-[#E5D9C8] sm:p-4">
+  <div :class="isNativeApp() ? 'min-h-dvh bg-[#FAF6F0]' : 'min-h-dvh flex items-center justify-center bg-gradient-to-br from-[#F1E9DD] via-[#EBE1D3] to-[#E5D9C8] sm:p-4'">
     <!-- 移动端 H5 容器（电脑端自适应视口高度居中展示，绝不溢出裁切底部导航） -->
-    <div
-      class="w-full max-w-[430px] h-dvh sm:h-[min(860px,calc(100dvh-2rem))] sm:rounded-[36px] sm:shadow-[0_24px_60px_-15px_rgba(92,68,46,0.22)] sm:ring-1 sm:ring-[#DFD2C0] journal-paper flex flex-col relative overflow-hidden"
-    >
+    <div :class="shellClass" :style="shellStyle">
       <!-- 路由视图：主界面（/）与记账页面（/add、/edit/:id）；主界面用 KeepAlive 保留当前 Tab 与滚动位置 -->
       <RouterView v-slot="{ Component }">
         <KeepAlive include="MainShell">

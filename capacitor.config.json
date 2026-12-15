@@ -1,0 +1,26 @@
+{
+  "appId": "com.warmledger.app",
+  "appName": "暖账",
+  "webDir": "dist",
+  "backgroundColor": "#FAF6F0",
+  "android": {
+    "allowMixedContent": false,
+    "adjustMarginsForEdgeToEdge": "auto"
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "backgroundColor": "#FAF6F0",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#FAF6F0",
+      "overlaysWebView": false
+    },
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_ledger",
+      "iconColor": "#D97757"
+    }
+  }
+}

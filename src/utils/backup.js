@@ -1,5 +1,6 @@
-import { db } from '../db'
+import { storage } from '../db/storage'
 import { DEFAULT_CATEGORIES } from '../constants/icons'
+import { exportTextFile } from '../platform/fileExport'
 import { getTodayStr } from './format'
 
 const LAST_BACKUP_KEY = 'warm_ledger_last_backup_at'
@@ -31,35 +32,21 @@ export function shouldRemindBackup(txCount) {
   return elapsedDays >= BACKUP_INTERVAL_DAYS
 }
 
-function triggerDownload(blob, filename) {
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = filename
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-  URL.revokeObjectURL(url)
-}
-
 export async function exportJsonBackup() {
+  const data = await storage.getAllData()
   const payload = {
     app: 'warm-ledger',
     version: 1,
     exportedAt: new Date().toISOString(),
-    data: {
-      transactions: await db.transactions.toArray(),
-      categories: await db.categories.toArray(),
-      budgets: await db.budgets.toArray(),
-      templates: await db.templates.toArray(),
-      recurringRules: await db.recurringRules.toArray()
-    }
+    data
   }
 
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
-    type: 'application/json;charset=utf-8'
+  await exportTextFile({
+    content: JSON.stringify(payload, null, 2),
+    filename: `暖账备份_${getTodayStr()}.json`,
+    mimeType: 'application/json;charset=utf-8',
+    title: '导出暖账 JSON 备份'
   })
-  triggerDownload(blob, `暖账备份_${getTodayStr()}.json`)
   markBackupDone()
 }
 
@@ -177,27 +164,7 @@ export async function importJsonBackup(file, mode = 'merge') {
   const { categories, transactions, budgets, templates, recurringRules } = sanitizeBackupData(parsed.data)
 
   if (mode === 'overwrite') {
-    await db.transaction(
-      'rw',
-      db.transactions,
-      db.categories,
-      db.budgets,
-      db.templates,
-      db.recurringRules,
-      async () => {
-        await db.transactions.clear()
-        await db.categories.clear()
-        await db.budgets.clear()
-        await db.templates.clear()
-        await db.recurringRules.clear()
-
-        if (categories.length) await db.categories.bulkPut(categories)
-        if (transactions.length) await db.transactions.bulkPut(transactions)
-        if (budgets.length) await db.budgets.bulkPut(budgets)
-        if (templates.length) await db.templates.bulkPut(templates)
-        if (recurringRules.length) await db.recurringRules.bulkPut(recurringRules)
-      }
-    )
+    await storage.replaceAllData({ categories, transactions, budgets, templates, recurringRules })
 
     return {
       mode: 'overwrite',
@@ -211,58 +178,47 @@ export async function importJsonBackup(file, mode = 'merge') {
   let added = 0
   let skipped = 0
 
-  await db.transaction(
-    'rw',
-    db.transactions,
-    db.categories,
-    db.budgets,
-    db.templates,
-    db.recurringRules,
-    async () => {
-      const [existingCats, existingTxs, existingBudgets, existingTpls, existingRules] = await Promise.all([
-        db.categories.toArray(),
-        db.transactions.toArray(),
-        db.budgets.toArray(),
-        db.templates.toArray(),
-        db.recurringRules.toArray()
-      ])
+  const existingData = await storage.getAllData()
+  const existingCats = existingData.categories
+  const existingTxs = existingData.transactions
+  const existingBudgets = existingData.budgets
+  const existingTpls = existingData.templates
+  const existingRules = existingData.recurringRules
 
-      const catIdSet = new Set(existingCats.map((c) => c.id))
-      const newCats = categories.filter((c) => !catIdSet.has(c.id))
-      if (newCats.length) await db.categories.bulkPut(newCats)
+  const catIdSet = new Set(existingCats.map((c) => c.id))
+  const newCats = categories.filter((c) => !catIdSet.has(c.id))
+  if (newCats.length) await storage.bulkPutCategories(newCats)
 
-      const budgetIdSet = new Set(existingBudgets.map((b) => b.id))
-      const newBudgets = budgets.filter((b) => !budgetIdSet.has(b.id))
-      if (newBudgets.length) await db.budgets.bulkPut(newBudgets)
+  const budgetIdSet = new Set(existingBudgets.map((b) => b.id))
+  const newBudgets = budgets.filter((b) => !budgetIdSet.has(b.id))
+  if (newBudgets.length) await storage.bulkPutBudgets(newBudgets)
 
-      const tplKeySet = new Set(existingTpls.map((t) => `${t.name}|${t.type}|${t.amount}`))
-      const newTpls = templates
-        .filter((t) => !tplKeySet.has(`${t.name}|${t.type}|${t.amount}`))
-        .map(({ id, ...rest }) => rest)
-      if (newTpls.length) await db.templates.bulkAdd(newTpls)
+  const tplKeySet = new Set(existingTpls.map((t) => `${t.name}|${t.type}|${t.amount}`))
+  const newTpls = templates
+    .filter((t) => !tplKeySet.has(`${t.name}|${t.type}|${t.amount}`))
+    .map(({ id, ...rest }) => rest)
+  if (newTpls.length) await storage.bulkAddTemplates(newTpls)
 
-      const ruleKeySet = new Set(existingRules.map((r) => `${r.name}|${r.type}|${r.amount}|${r.dayOfMonth}`))
-      const newRules = recurringRules
-        .filter((r) => !ruleKeySet.has(`${r.name}|${r.type}|${r.amount}|${r.dayOfMonth}`))
-        .map(({ id, ...rest }) => rest)
-      if (newRules.length) await db.recurringRules.bulkAdd(newRules)
+  const ruleKeySet = new Set(existingRules.map((r) => `${r.name}|${r.type}|${r.amount}|${r.dayOfMonth}`))
+  const newRules = recurringRules
+    .filter((r) => !ruleKeySet.has(`${r.name}|${r.type}|${r.amount}|${r.dayOfMonth}`))
+    .map(({ id, ...rest }) => rest)
+  if (newRules.length) await storage.bulkAddRecurringRules(newRules)
 
-      const fpSet = new Set(existingTxs.map(txFingerprint))
-      const toAdd = []
-      for (const tx of transactions) {
-        const fp = txFingerprint(tx)
-        if (fpSet.has(fp)) {
-          skipped++
-        } else {
-          fpSet.add(fp)
-          const { id, ...withoutId } = tx
-          toAdd.push(withoutId)
-          added++
-        }
-      }
-      if (toAdd.length) await db.transactions.bulkAdd(toAdd)
+  const fpSet = new Set(existingTxs.map(txFingerprint))
+  const toAdd = []
+  for (const tx of transactions) {
+    const fp = txFingerprint(tx)
+    if (fpSet.has(fp)) {
+      skipped++
+    } else {
+      fpSet.add(fp)
+      const { id, ...withoutId } = tx
+      toAdd.push(withoutId)
+      added++
     }
-  )
+  }
+  if (toAdd.length) await storage.bulkAddTransactions(toAdd)
 
   return {
     mode: 'merge',
@@ -285,8 +241,8 @@ function escapeCsvCell(value, isNumeric = false) {
 
 export async function exportCsvBills() {
   const [transactions, categories] = await Promise.all([
-    db.transactions.orderBy('date').reverse().toArray(),
-    db.categories.toArray()
+    storage.getTransactionsByDateDesc(),
+    storage.getCategoriesByOrder()
   ])
   const catMap = new Map(categories.map((c) => [c.id, c.name]))
 
@@ -303,6 +259,10 @@ export async function exportCsvBills() {
   const bodyLines = rows.map((row) => row.map((c) => escapeCsvCell(c.v, c.num)).join(','))
   const csvContent = '\uFEFF' + [headerLine, ...bodyLines].join('\r\n')
 
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8' })
-  triggerDownload(blob, `暖账账单明细_${getTodayStr()}.csv`)
+  await exportTextFile({
+    content: csvContent,
+    filename: `暖账账单明细_${getTodayStr()}.csv`,
+    mimeType: 'text/csv;charset=utf-8',
+    title: '导出暖账 CSV 账单明细'
+  })
 }

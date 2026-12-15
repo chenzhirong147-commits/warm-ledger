@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onDeactivated, onBeforeUnmount } from 'vue'
+import { ref, computed, onDeactivated, onBeforeUnmount, onMounted } from 'vue'
 import {
   Plus,
   GripVertical,
@@ -18,7 +18,9 @@ import {
   X,
   FileUp,
   Lock,
-  KeyRound
+  KeyRound,
+  Fingerprint,
+  BellRing
 } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import CategoryPickerModal from '../components/CategoryPickerModal.vue'
@@ -30,6 +32,14 @@ import { usePrivacyLock } from '../composables/usePrivacyLock'
 import { exportJsonBackup, importJsonBackup, exportCsvBills, getLastBackupAt } from '../utils/backup'
 import { parseBillFile } from '../utils/billImporter'
 import { formatMoney } from '../utils/format'
+import { isBiometricAvailable } from '../platform/biometric'
+import { isNativeApp } from '../platform/native'
+import {
+  ensureNotificationPermission,
+  scheduleDailyReminder,
+  getDailyReminderConfig,
+  setDailyReminderConfig
+} from '../platform/notifications'
 
 const {
   transactions,
@@ -53,10 +63,60 @@ const {
 
 const {
   enabled: lockEnabled,
+  biometricEnabled,
   autoLockMinutes,
   setAutoLockMinutes,
+  setBiometricEnabled,
   lockNow
 } = usePrivacyLock()
+
+// 生物识别开关（仅原生 App 且硬件支持时显示）
+const biometricSupported = ref(false)
+onMounted(async () => {
+  biometricSupported.value = await isBiometricAvailable()
+})
+
+function toggleBiometric() {
+  const next = !biometricEnabled.value
+  setBiometricEnabled(next)
+  showToast(next ? '已开启指纹/面容解锁' : '已关闭生物识别，仅用 PIN 解锁')
+}
+
+// 每日记账提醒（仅原生 App 显示）
+const nativeEnv = isNativeApp()
+const reminderEnabled = ref(false)
+const reminderHour = ref(21)
+const reminderMinute = ref(0)
+const reminderDirty = ref(false)
+
+function loadReminderConfig() {
+  const cfg = getDailyReminderConfig()
+  reminderEnabled.value = cfg.enabled
+  reminderHour.value = cfg.hour
+  reminderMinute.value = cfg.minute
+}
+
+onMounted(loadReminderConfig)
+
+async function onToggleReminder() {
+  const next = !reminderEnabled.value
+  const res = await ensureNotificationPermission()
+  if (!res.granted) {
+    showToast('请先在系统设置中允许暖账发送通知')
+    return
+  }
+  await setDailyReminderConfig({ enabled: next, hour: reminderHour.value, minute: reminderMinute.value })
+  reminderEnabled.value = next
+  showToast(next ? `每天 ${String(reminderHour.value).padStart(2, '0')}:${String(reminderMinute.value).padStart(2, '0')} 提醒记账` : '已关闭每日提醒')
+}
+
+async function onReminderTimeChange() {
+  reminderDirty.value = false
+  await setDailyReminderConfig({ enabled: reminderEnabled.value, hour: reminderHour.value, minute: reminderMinute.value })
+  if (reminderEnabled.value) {
+    showToast(`已改为每天 ${String(reminderHour.value).padStart(2, '0')}:${String(reminderMinute.value).padStart(2, '0')} 提醒`)
+  }
+}
 
 const lockModalOpen = ref(false)
 const lockModalMode = ref('setup') // 'setup' | 'change' | 'disable'
@@ -1001,6 +1061,27 @@ async function handleClearAll() {
             </div>
           </div>
 
+          <!-- 指纹/面容解锁（仅原生 + 硬件支持时显示） -->
+          <div
+            v-if="biometricSupported"
+            class="flex items-center justify-between px-3 py-2.5 rounded-2xl bg-[#FAF5EE] border border-[#EDE3D6]"
+          >
+            <div class="flex items-center gap-2">
+              <Fingerprint :size="16" :class="biometricEnabled ? 'text-[#529471]' : 'text-[#8C7E72]'" />
+              <div>
+                <div class="text-xs font-semibold text-[#3D352E]">指纹 / 面容解锁</div>
+                <div class="text-[10px] text-[#9A8B7E]">生物识别失败时自动回退 PIN 密码</div>
+              </div>
+            </div>
+            <button
+              class="px-3 py-1 rounded-full text-[11px] font-semibold active:scale-95 transition"
+              :class="biometricEnabled ? 'bg-[#E9F5EE] text-[#529471]' : 'bg-[#D97757] text-white'"
+              @click="toggleBiometric"
+            >
+              {{ biometricEnabled ? '已开启' : '开启' }}
+            </button>
+          </div>
+
           <div class="grid grid-cols-3 gap-2 pt-0.5">
             <button
               class="py-2 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs font-semibold text-[#5B4F45] inline-flex items-center justify-center gap-1 active:scale-95"
@@ -1023,6 +1104,43 @@ async function handleClearAll() {
               关闭锁
             </button>
           </div>
+        </div>
+      </div>
+
+      <!-- 每日记账提醒（仅原生 App 显示，Web 端无系统通知能力） -->
+      <div v-if="nativeEnv" class="journal-card rounded-[22px] p-4 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <BellRing :size="15" class="text-[#C7923E]" />
+            <h2 class="text-sm font-bold text-[#3D352E]">每日记账提醒</h2>
+          </div>
+          <button
+            class="px-3 py-1 rounded-full text-[11px] font-semibold active:scale-95 transition"
+            :class="reminderEnabled ? 'bg-[#E9F5EE] text-[#529471]' : 'bg-[#D97757] text-white'"
+            @click="onToggleReminder"
+          >
+            {{ reminderEnabled ? '已开启' : '开启' }}
+          </button>
+        </div>
+        <p class="text-xs text-[#8C7E72] leading-relaxed">
+          通过系统本地通知，每天固定时间提醒你花 3 秒记一笔，点击通知直达记账页。
+        </p>
+        <div v-if="reminderEnabled" class="flex items-center gap-2">
+          <span class="text-[11px] text-[#8C7E72]">提醒时间</span>
+          <select
+            v-model.number="reminderHour"
+            class="px-2 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs num-font outline-none focus:border-[#D97757]"
+            @change="onReminderTimeChange"
+          >
+            <option v-for="h in 24" :key="h - 1" :value="h - 1">{{ String(h - 1).padStart(2, '0') }} 时</option>
+          </select>
+          <select
+            v-model.number="reminderMinute"
+            class="px-2 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs num-font outline-none focus:border-[#D97757]"
+            @change="onReminderTimeChange"
+          >
+            <option v-for="m in [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]" :key="m" :value="m">{{ String(m).padStart(2, '0') }} 分</option>
+          </select>
         </div>
       </div>
 

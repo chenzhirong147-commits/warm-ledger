@@ -5,6 +5,19 @@ node_modules/
 dist/
 *.zip
 
+# Capacitor Android 构建中间产物
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/app/*.keystore
+android/key.properties
+android/.idea/
+android/capacitor-cordova-android-plugins/
+
+# 图标/启动屏生成源（由 public/pwa-512x512.png 派生，可重新生成）
+assets/*.png
+
 # 工具与自动生成内容
 .screenshots/
 .trae-html-share-packages/

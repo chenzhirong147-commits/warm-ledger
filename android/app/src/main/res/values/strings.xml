@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">暖账</string>
+    <string name="title_activity_main">暖账</string>
+    <string name="package_name">com.warmledger.app</string>
+    <string name="custom_url_scheme">com.warmledger.app</string>
+</resources>

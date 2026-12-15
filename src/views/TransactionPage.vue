@@ -5,6 +5,7 @@ import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown } from 'luci
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
+import { hapticLight, hapticSuccess } from '../platform/native'
 import { getTodayStr, toDateStr } from '../utils/format'
 
 const route = useRoute()
@@ -166,6 +167,7 @@ function evaluateExpr(str) {
 }
 
 function pressDigit(d) {
+  hapticLight()
   if (expr.value === '0') {
     expr.value = d
     return
@@ -262,6 +264,7 @@ async function pressSubmit() {
     note: note.value
   })
   showToast(editingTx.value ? '账单已更新' : '记账成功')
+  hapticSuccess()
   goBack()
 }
 
