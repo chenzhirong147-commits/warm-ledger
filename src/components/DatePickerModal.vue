@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue'
 import { ChevronLeft, ChevronRight, X } from 'lucide-vue-next'
 import { getTodayStr, getCurrentMonthStr, toDateStr } from '../utils/format'
+import { useBackClose } from '../composables/useBackClose'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -12,6 +13,12 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'select', 'clear'])
+
+// 原生 App 内打开时，系统返回键优先关闭本弹层
+useBackClose(
+  computed(() => props.open),
+  () => emit('close')
+)
 
 const viewYear = ref(new Date().getFullYear())
 const viewMonth = ref(new Date().getMonth() + 1) // 1..12

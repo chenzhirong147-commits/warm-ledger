@@ -1,6 +1,7 @@
 // 原生 SQLite 持久化适配层（@capacitor-community/sqlite）
 // 表结构与 Dexie 5 张表一致，规避 WebView IndexedDB 被系统清理的风险
-import { CapacitorSQLite } from '@capacitor-community/sqlite'
+// 全量恢复 / 批量写入统一走 executeSet({ transaction: true })，保证原子性与性能
+import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite'
 
 const DB_NAME = 'warm_ledger'
 const MIGRATED_KEY = 'warm_ledger_sqlite_migrated_v1'
@@ -55,33 +56,57 @@ CREATE TABLE IF NOT EXISTS recurringRules (
 `
 
 let readyPromise = null
+let connection = null // SQLiteDBConnection 实例
 
-/** 初始化连接与表结构，并执行一次 IndexedDB → SQLite 无损迁移 */
+/** 幂等获取连接：WebView 重建（热重载/切后台回收）后可安全重入 */
+async function ensureConnection() {
+  if (connection) return connection
+  const helper = new SQLiteConnection(CapacitorSQLite)
+  const isConn = await helper.isConnection(DB_NAME, false)
+  if (!isConn?.result) {
+    await helper.createConnection(DB_NAME, false, 'no-encryption', 1, false)
+  }
+  connection = await helper.retrieveConnection(DB_NAME, false)
+  const isOpen = await connection.isDBOpen()
+  if (!isOpen?.result) {
+    await connection.open()
+  }
+  return connection
+}
+
+/** 初始化连接与表结构，并执行一次 IndexedDB → SQLite 无损迁移；失败可重试 */
 export function initSqlite() {
   if (!readyPromise) {
     readyPromise = (async () => {
-      await CapacitorSQLite.createConnection({
-        database: DB_NAME,
-        encrypted: false,
-        mode: 'no-encryption',
-        version: 1,
-        readonly: false
-      })
-      await CapacitorSQLite.open({ database: DB_NAME })
-      await CapacitorSQLite.execute({ database: DB_NAME, statements: SCHEMA })
-      await migrateFromDexieIfNeeded()
+      try {
+        const conn = await ensureConnection()
+        await conn.execute(SCHEMA)
+        await migrateFromDexieIfNeeded(conn)
+      } catch (err) {
+        // 重置缓存，允许下次调用重试，避免单次异常永久瘫痪
+        connection = null
+        readyPromise = null
+        throw err
+      }
     })()
   }
   return readyPromise
 }
 
+async function backend() {
+  await initSqlite()
+  return connection
+}
+
 async function query(statement, values = []) {
-  const res = await CapacitorSQLite.query({ database: DB_NAME, statement, values })
+  const conn = await backend()
+  const res = await conn.query(statement, values)
   return res?.values || []
 }
 
 async function run(statement, values = []) {
-  const res = await CapacitorSQLite.run({ database: DB_NAME, statement, values })
+  const conn = await backend()
+  const res = await conn.run(statement, values)
   return res?.changes || { changes: 0 }
 }
 
@@ -117,32 +142,48 @@ function boolInt(v) {
   return v ? 1 : 0
 }
 
-// ===== 通用插入：有 id 走显式主键，无 id 走自增 =====
-
-async function insertRow(table, record, columns) {
-  if (record.id != null) {
-    const cols = ['id', ...columns]
-    const sql = `INSERT OR REPLACE INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`
-    const values = cols.map((c) => {
-      const v = record[c]
-      return c === 'enabled' ? boolInt(v) : v
-    })
-    await run(sql, values)
-  } else {
-    const sql = `INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`
-    const values = columns.map((c) => {
-      const v = record[c]
-      return c === 'enabled' ? boolInt(v) : v
-    })
-    await run(sql, values)
+/** 空值归一化：undefined/null 统一转 null，布尔转 0/1，避免桥接层类型错误 */
+function normalizeValue(col, v) {
+  if (col === 'enabled') return boolInt(v)
+  if (v === undefined || v === null || v === '') {
+    if (col === 'note' || col === 'lastProcessedMonth' || col === 'categoryId') return ''
+    if (col === 'icon' || col === 'color' || col === 'bg') {
+      return col === 'icon' ? 'more' : col === 'color' ? '#D97757' : '#FCEEE8'
+    }
+    if (col === 'createdAt' || col === 'sortOrder' || col === 'dayOfMonth') return 0
+    return null
   }
+  return v
 }
 
-const TX_COLS = ['type', 'amount', 'categoryId', 'date', 'note', 'createdAt']
-const CAT_COLS = ['name', 'type', 'icon', 'color', 'bg', 'sortOrder']
-const BUDGET_COLS = ['scope', 'categoryId', 'amount']
-const TPL_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'sortOrder']
-const RULE_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'dayOfMonth', 'enabled', 'lastProcessedMonth']
+// 导出供烟雾测试与调试使用
+export function buildSetItem(table, record, columns) {
+  const withId = record.id != null
+  const cols = withId ? ['id', ...columns] : [...columns]
+  const values = cols.map((c) => normalizeValue(c, record[c]))
+  const sql = withId
+    ? `INSERT OR REPLACE INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`
+    : `INSERT INTO ${table} (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`
+  return { statement: sql, values }
+}
+
+export const TX_COLS = ['type', 'amount', 'categoryId', 'date', 'note', 'createdAt']
+export const CAT_COLS = ['name', 'type', 'icon', 'color', 'bg', 'sortOrder']
+export const BUDGET_COLS = ['scope', 'categoryId', 'amount']
+export const TPL_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'sortOrder']
+export const RULE_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'dayOfMonth', 'enabled', 'lastProcessedMonth']
+
+/** 单事务批量写入（千条级导入数十倍提速，失败自动回滚） */
+async function executeSetAtomic(items) {
+  const conn = await backend()
+  await conn.executeSet(items, true)
+}
+
+async function bulkInsertSet(table, records, columns) {
+  const items = (records || []).map((r) => buildSetItem(table, r, columns))
+  if (!items.length) return
+  await executeSetAtomic(items)
+}
 
 async function countRows(table, where = '', values = []) {
   const rows = await query(`SELECT COUNT(*) AS c FROM ${table} ${where}`, values)
@@ -162,13 +203,13 @@ export const sqliteBackend = {
     return rows.length ? mapTx(rows[0]) : undefined
   },
   async putTransaction(record) {
-    await insertRow('transactions', record, TX_COLS)
+    await bulkInsertSet('transactions', [record], TX_COLS)
   },
   async addTransaction(record) {
-    await insertRow('transactions', record, TX_COLS)
+    await bulkInsertSet('transactions', [record], TX_COLS)
   },
   async bulkAddTransactions(records) {
-    for (const r of records) await insertRow('transactions', r, TX_COLS)
+    await bulkInsertSet('transactions', records, TX_COLS)
   },
   async deleteTransaction(id) {
     await run('DELETE FROM transactions WHERE id = ?', [id])
@@ -188,17 +229,17 @@ export const sqliteBackend = {
     return query('SELECT * FROM categories ORDER BY sortOrder ASC')
   },
   async putCategory(record) {
-    await insertRow('categories', record, CAT_COLS)
+    await bulkInsertSet('categories', [record], CAT_COLS)
   },
   async bulkPutCategories(records) {
-    for (const r of records) await insertRow('categories', r, CAT_COLS)
+    await bulkInsertSet('categories', records, CAT_COLS)
   },
   async updateCategory(id, changes) {
     const keys = Object.keys(changes)
     if (!keys.length) return
     await run(
       `UPDATE categories SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`,
-      [...keys.map((k) => changes[k]), id]
+      [...keys.map((k) => normalizeValue(k, changes[k])), id]
     )
   },
   async deleteCategory(id) {
@@ -210,10 +251,10 @@ export const sqliteBackend = {
     return query('SELECT * FROM budgets')
   },
   async putBudget(record) {
-    await insertRow('budgets', record, BUDGET_COLS)
+    await bulkInsertSet('budgets', [record], BUDGET_COLS)
   },
   async bulkPutBudgets(records) {
-    for (const r of records) await insertRow('budgets', r, BUDGET_COLS)
+    await bulkInsertSet('budgets', records, BUDGET_COLS)
   },
   async deleteBudget(id) {
     await run('DELETE FROM budgets WHERE id = ?', [id])
@@ -224,13 +265,13 @@ export const sqliteBackend = {
     return query('SELECT * FROM templates ORDER BY sortOrder ASC')
   },
   async putTemplate(record) {
-    await insertRow('templates', record, TPL_COLS)
+    await bulkInsertSet('templates', [record], TPL_COLS)
   },
   async addTemplate(record) {
-    await insertRow('templates', record, TPL_COLS)
+    await bulkInsertSet('templates', [record], TPL_COLS)
   },
   async bulkAddTemplates(records) {
-    for (const r of records) await insertRow('templates', r, TPL_COLS)
+    await bulkInsertSet('templates', records, TPL_COLS)
   },
   async deleteTemplate(id) {
     await run('DELETE FROM templates WHERE id = ?', [id])
@@ -248,18 +289,18 @@ export const sqliteBackend = {
     return rows.map(mapRule)
   },
   async putRecurringRule(record) {
-    await insertRow('recurringRules', record, RULE_COLS)
+    await bulkInsertSet('recurringRules', [record], RULE_COLS)
   },
   async addRecurringRule(record) {
-    await insertRow('recurringRules', record, RULE_COLS)
+    await bulkInsertSet('recurringRules', [record], RULE_COLS)
   },
   async bulkAddRecurringRules(records) {
-    for (const r of records) await insertRow('recurringRules', r, RULE_COLS)
+    await bulkInsertSet('recurringRules', records, RULE_COLS)
   },
   async updateRecurringRule(id, changes) {
     const keys = Object.keys(changes)
     if (!keys.length) return
-    const values = keys.map((k) => (k === 'enabled' ? boolInt(changes[k]) : changes[k]))
+    const values = keys.map((k) => normalizeValue(k, changes[k]))
     await run(
       `UPDATE recurringRules SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`,
       [...values, id]
@@ -286,23 +327,27 @@ export const sqliteBackend = {
     ])
     return { transactions, categories, budgets, templates, recurringRules }
   },
+  /** 全量覆盖：清空 + 重写在单个事务内，失败自动回滚，绝不丢数据 */
   async replaceAllData({ transactions, categories, budgets, templates, recurringRules }) {
-    await run('DELETE FROM transactions')
-    await run('DELETE FROM categories')
-    await run('DELETE FROM budgets')
-    await run('DELETE FROM templates')
-    await run('DELETE FROM recurringRules')
-    for (const r of categories || []) await insertRow('categories', r, CAT_COLS)
-    for (const r of transactions || []) await insertRow('transactions', r, TX_COLS)
-    for (const r of budgets || []) await insertRow('budgets', r, BUDGET_COLS)
-    for (const r of templates || []) await insertRow('templates', r, TPL_COLS)
-    for (const r of recurringRules || []) await insertRow('recurringRules', r, RULE_COLS)
+    const items = [
+      { statement: 'DELETE FROM transactions' },
+      { statement: 'DELETE FROM categories' },
+      { statement: 'DELETE FROM budgets' },
+      { statement: 'DELETE FROM templates' },
+      { statement: 'DELETE FROM recurringRules' },
+      ...(categories || []).map((r) => buildSetItem('categories', r, CAT_COLS)),
+      ...(transactions || []).map((r) => buildSetItem('transactions', r, TX_COLS)),
+      ...(budgets || []).map((r) => buildSetItem('budgets', r, BUDGET_COLS)),
+      ...(templates || []).map((r) => buildSetItem('templates', r, TPL_COLS)),
+      ...(recurringRules || []).map((r) => buildSetItem('recurringRules', r, RULE_COLS))
+    ]
+    await executeSetAtomic(items)
   }
 }
 
 // ===== IndexedDB → SQLite 无损自动迁移 =====
 
-async function migrateFromDexieIfNeeded() {
+async function migrateFromDexieIfNeeded(conn) {
   if (localStorage.getItem(MIGRATED_KEY)) return
   try {
     // 动态引入 Dexie，读取 WebView IndexedDB 中的历史数据
@@ -323,6 +368,7 @@ async function migrateFromDexieIfNeeded() {
       const sqlTpls = await countRows('templates')
       const sqlRules = await countRows('recurringRules')
       if (sqlTotal + sqlCats + sqlTpls + sqlRules === 0) {
+        // 复用事务化全量写入，迁移过程原子不丢
         await sqliteBackend.replaceAllData({
           transactions: dexieTxs,
           categories: dexieCats,

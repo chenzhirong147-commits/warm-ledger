@@ -22,7 +22,7 @@ export async function initNativeShell(router) {
   shellInitialized = true
 
   try {
-    await StatusBar.setStyle({ style: Style.Dark }) // 暖纸色背景配深色状态栏图标
+    await StatusBar.setStyle({ style: Style.Light }) // Style.Light = 浅色背景配深色状态栏文字
     await StatusBar.setBackgroundColor({ color: '#FAF6F0' })
     await StatusBar.setOverlaysWebView({ overlay: false })
   } catch {
@@ -30,14 +30,35 @@ export async function initNativeShell(router) {
   }
 
   App.addListener('backButton', () => {
-    // 锁屏中按返回：切到后台，避免绕过隐私锁
+    // 1) 优先让已打开的全屏/弹层自行关闭（后注册的弹层先响应）
+    for (let i = backHandlers.length - 1; i >= 0; i--) {
+      if (backHandlers[i]() === true) return
+    }
+    // 2) 锁屏中按返回：切到后台，避免绕过隐私锁
     const { isLocked, enabled } = usePrivacyLock()
     if (enabled.value && isLocked.value) {
       App.minimizeApp()
       return
     }
+    // 3) 路由返回 / 首页双击退出
     handleBackNavigation(router)
   })
+}
+
+// ===== 系统返回键弹层拦截注册表 =====
+const backHandlers = []
+
+/**
+ * 注册返回键拦截器：返回 true 表示本次按键已消费（如关闭弹层），不再走路由返回
+ * @param {() => boolean} handler
+ * @returns {() => void} 注销函数
+ */
+export function registerBackHandler(handler) {
+  backHandlers.push(handler)
+  return () => {
+    const idx = backHandlers.indexOf(handler)
+    if (idx >= 0) backHandlers.splice(idx, 1)
+  }
 }
 
 function handleBackNavigation(router) {

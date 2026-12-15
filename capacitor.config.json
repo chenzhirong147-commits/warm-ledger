@@ -14,7 +14,7 @@
       "showSpinner": false
     },
     "StatusBar": {
-      "style": "DARK",
+      "style": "LIGHT",
       "backgroundColor": "#FAF6F0",
       "overlaysWebView": false
     },

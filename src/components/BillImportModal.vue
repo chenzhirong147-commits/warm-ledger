@@ -4,6 +4,7 @@ import { X, Check, ShieldCheck, AlertCircle, FileSpreadsheet } from 'lucide-vue-
 import CategoryIcon from './CategoryIcon.vue'
 import CategoryPickerModal from './CategoryPickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
+import { useBackClose } from '../composables/useBackClose'
 import { formatMoney } from '../utils/format'
 
 const props = defineProps({
@@ -12,6 +13,12 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'imported'])
+
+// 原生 App 内打开时，系统返回键优先关闭本弹层
+useBackClose(
+  computed(() => props.open),
+  () => emit('close')
+)
 
 const {
   categoryMap,

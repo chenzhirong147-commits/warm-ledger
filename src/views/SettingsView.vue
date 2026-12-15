@@ -29,6 +29,7 @@ import PrivacyLockModal from '../components/PrivacyLockModal.vue'
 import { ICON_OPTIONS, COLOR_PRESETS } from '../constants/icons'
 import { useLedger, showToast } from '../composables/useLedger'
 import { usePrivacyLock } from '../composables/usePrivacyLock'
+import { useBackClose } from '../composables/useBackClose'
 import { exportJsonBackup, importJsonBackup, exportCsvBills, getLastBackupAt } from '../utils/backup'
 import { parseBillFile } from '../utils/billImporter'
 import { formatMoney } from '../utils/format'
@@ -36,7 +37,6 @@ import { isBiometricAvailable } from '../platform/biometric'
 import { isNativeApp } from '../platform/native'
 import {
   ensureNotificationPermission,
-  scheduleDailyReminder,
   getDailyReminderConfig,
   setDailyReminderConfig
 } from '../platform/notifications'
@@ -87,7 +87,6 @@ const nativeEnv = isNativeApp()
 const reminderEnabled = ref(false)
 const reminderHour = ref(21)
 const reminderMinute = ref(0)
-const reminderDirty = ref(false)
 
 function loadReminderConfig() {
   const cfg = getDailyReminderConfig()
@@ -98,24 +97,56 @@ function loadReminderConfig() {
 
 onMounted(loadReminderConfig)
 
+function pad(n) {
+  return String(n).padStart(2, '0')
+}
+
+const reminderTimeLabel = computed(
+  () => `${pad(reminderHour.value)}:${pad(reminderMinute.value)}`
+)
+
+async function applyReminderTime(hour = reminderHour.value, minute = reminderMinute.value) {
+  reminderHour.value = hour
+  reminderMinute.value = minute
+  await setDailyReminderConfig({ enabled: reminderEnabled.value, hour, minute })
+  if (reminderEnabled.value) {
+    showToast(`提醒时间已设为 ${pad(hour)}:${pad(minute)}`)
+  }
+}
+
+function adjustReminderHour(delta) {
+  applyReminderTime((reminderHour.value + delta + 24) % 24, reminderMinute.value)
+}
+
+function adjustReminderMinute(delta) {
+  applyReminderTime(reminderHour.value, (reminderMinute.value + delta + 60) % 60)
+}
+
+const reminderPresets = [
+  { h: 7, m: 30 },
+  { h: 12, m: 30 },
+  { h: 20, m: 0 },
+  { h: 21, m: 0 },
+  { h: 22, m: 0 }
+]
+
 async function onToggleReminder() {
   const next = !reminderEnabled.value
-  const res = await ensureNotificationPermission()
-  if (!res.granted) {
-    showToast('请先在系统设置中允许暖账发送通知')
-    return
+  // 仅开启时校验/申请系统通知权限；关闭永不卡死
+  if (next) {
+    const res = await ensureNotificationPermission()
+    if (!res.granted) {
+      showToast('请先在系统设置中允许暖账发送通知')
+      return
+    }
   }
   await setDailyReminderConfig({ enabled: next, hour: reminderHour.value, minute: reminderMinute.value })
   reminderEnabled.value = next
-  showToast(next ? `每天 ${String(reminderHour.value).padStart(2, '0')}:${String(reminderMinute.value).padStart(2, '0')} 提醒记账` : '已关闭每日提醒')
-}
-
-async function onReminderTimeChange() {
-  reminderDirty.value = false
-  await setDailyReminderConfig({ enabled: reminderEnabled.value, hour: reminderHour.value, minute: reminderMinute.value })
-  if (reminderEnabled.value) {
-    showToast(`已改为每天 ${String(reminderHour.value).padStart(2, '0')}:${String(reminderMinute.value).padStart(2, '0')} 提醒`)
-  }
+  showToast(
+    next
+      ? `每天 ${pad(reminderHour.value)}:${pad(reminderMinute.value)} 提醒记账`
+      : '已关闭每日提醒'
+  )
 }
 
 const lockModalOpen = ref(false)
@@ -323,6 +354,11 @@ const catPickerOpen = ref(false)
 const catPickerTarget = ref('rule') // 'rule' | 'tpl'
 const dayGridOpen = ref(false)
 
+// 原生 App 内：系统返回键优先关闭「每月几日」弹层
+useBackClose(dayGridOpen, () => {
+  dayGridOpen.value = false
+})
+
 const catPickerList = computed(() => {
   const t = catPickerTarget.value === 'rule' ? ruleForm.value.type : tplForm.value.type
   return t === 'expense' ? expenseCategories.value : incomeCategories.value
@@ -522,7 +558,7 @@ async function handleClearAll() {
           </p>
         </div>
         <div class="px-2.5 py-1 rounded-full bg-[#E9F5EE] text-[#529471] text-[11px] font-medium shrink-0">
-          IndexedDB 离线
+          {{ nativeEnv ? 'SQLite 离线' : 'IndexedDB 离线' }}
         </div>
       </div>
 
@@ -1125,22 +1161,66 @@ async function handleClearAll() {
         <p class="text-xs text-[#8C7E72] leading-relaxed">
           通过系统本地通知，每天固定时间提醒你花 3 秒记一笔，点击通知直达记账页。
         </p>
-        <div v-if="reminderEnabled" class="flex items-center gap-2">
-          <span class="text-[11px] text-[#8C7E72]">提醒时间</span>
-          <select
-            v-model.number="reminderHour"
-            class="px-2 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs num-font outline-none focus:border-[#D97757]"
-            @change="onReminderTimeChange"
-          >
-            <option v-for="h in 24" :key="h - 1" :value="h - 1">{{ String(h - 1).padStart(2, '0') }} 时</option>
-          </select>
-          <select
-            v-model.number="reminderMinute"
-            class="px-2 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs num-font outline-none focus:border-[#D97757]"
-            @change="onReminderTimeChange"
-          >
-            <option v-for="m in [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]" :key="m" :value="m">{{ String(m).padStart(2, '0') }} 分</option>
-          </select>
+        <div v-if="reminderEnabled" class="space-y-2">
+          <div class="text-[11px] text-[#8C7E72]">提醒时间</div>
+          <!-- 手账风步进选择器（替代原生 select） -->
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              class="w-9 h-9 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-base font-semibold text-[#5B4F45] flex items-center justify-center active:scale-95 transition"
+              aria-label="提前一小时"
+              @click="adjustReminderHour(-1)"
+            >
+              −
+            </button>
+            <div class="px-4 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-lg font-bold text-[#3D352E] num-font">
+              {{ reminderTimeLabel }}
+            </div>
+            <button
+              type="button"
+              class="w-9 h-9 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-base font-semibold text-[#5B4F45] flex items-center justify-center active:scale-95 transition"
+              aria-label="延后一小时"
+              @click="adjustReminderHour(1)"
+            >
+              ＋
+            </button>
+            <div class="flex items-center gap-1 ml-1">
+              <button
+                type="button"
+                class="w-9 h-9 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs font-semibold text-[#6B5D52] active:scale-95 transition"
+                aria-label="提前五分钟"
+                @click="adjustReminderMinute(-5)"
+              >
+                −5
+              </button>
+              <button
+                type="button"
+                class="w-9 h-9 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs font-semibold text-[#6B5D52] active:scale-95 transition"
+                aria-label="延后五分钟"
+                @click="adjustReminderMinute(5)"
+              >
+                +5
+              </button>
+            </div>
+          </div>
+          <!-- 常用时间快捷胶囊 -->
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-[10px] text-[#A09183] shrink-0">快捷</span>
+            <button
+              v-for="p in reminderPresets"
+              :key="`${p.h}:${p.m}`"
+              type="button"
+              class="px-2.5 py-1 rounded-full text-[11px] font-medium num-font transition active:scale-95"
+              :class="
+                reminderHour === p.h && reminderMinute === p.m
+                  ? 'bg-[#D97757] text-white'
+                  : 'bg-[#F5EFE6] text-[#6B5D52] hover:bg-[#ECE2D5]'
+              "
+              @click="applyReminderTime(p.h, p.m)"
+            >
+              {{ pad(p.h) }}:{{ pad(p.m) }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1183,7 +1263,7 @@ async function handleClearAll() {
           <span class="text-[11px] text-[#9A8B7E] num-font">{{ lastBackupLabel }}</span>
         </div>
         <p class="text-xs text-[#8C7E72] leading-relaxed">
-          所有记账数据均保存在当前设备的浏览器 IndexedDB 中，不上传任何服务器。支持跨设备合并导入或全量恢复。
+          所有记账数据均保存在{{ nativeEnv ? '本地 SQLite 数据库' : '当前设备的浏览器 IndexedDB' }}中，不上传任何服务器。支持跨设备合并导入或全量恢复。
         </p>
 
         <div class="space-y-2 pt-1">

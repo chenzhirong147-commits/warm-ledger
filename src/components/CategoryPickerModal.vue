@@ -1,8 +1,10 @@
 <script setup>
+import { computed } from 'vue'
 import { X, Check } from 'lucide-vue-next'
 import CategoryIcon from './CategoryIcon.vue'
+import { useBackClose } from '../composables/useBackClose'
 
-defineProps({
+const props = defineProps({
   open: { type: Boolean, default: false },
   categories: { type: Array, default: () => [] },
   modelValue: { type: String, default: '' },
@@ -10,6 +12,12 @@ defineProps({
 })
 
 const emit = defineEmits(['close', 'select'])
+
+// 原生 App 内打开时，系统返回键优先关闭本弹层
+useBackClose(
+  computed(() => props.open),
+  () => emit('close')
+)
 
 function handlePick(id) {
   emit('select', id)

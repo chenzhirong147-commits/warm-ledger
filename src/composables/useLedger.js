@@ -61,6 +61,8 @@ async function reloadAll() {
     reloadTemplates(),
     reloadRecurringRules()
   ])
+  // 覆盖初始化与备份恢复后的场景：按最新周期规则重排系统提醒（Web 端 no-op）
+  syncRecurringNotifications(recurringRules.value).catch(() => {})
 }
 
 export function useLedger() {

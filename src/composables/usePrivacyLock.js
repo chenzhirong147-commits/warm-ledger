@@ -73,6 +73,7 @@ async function hashPin(pin, salt) {
 
 function handleVisibilityChange() {
   if (!enabled.value) return
+  if (autoLockSuspendCount > 0) return // 生物识别/系统分享等弹窗期间不计时
   if (document.hidden) {
     lastHiddenAt = Date.now()
   } else if (lastHiddenAt > 0 && autoLockMinutes.value >= 0) {
@@ -84,10 +85,11 @@ function handleVisibilityChange() {
   }
 }
 
-// 原生 App 内用 appStateChange 替代不稳定的 WebView visibilitychange
+// 原生 App 仅绑定 appStateChange（替代不稳定的 WebView visibilitychange），Web 端仍用 visibilitychange
 let appStateBound = false
 function handleAppStateChange({ isActive }) {
   if (!enabled.value) return
+  if (autoLockSuspendCount > 0) return // 守卫期间不记录隐藏时间，避免返回后误锁
   if (!isActive) {
     lastHiddenAt = Date.now()
   } else if (lastHiddenAt > 0 && autoLockMinutes.value >= 0) {
@@ -96,6 +98,24 @@ function handleAppStateChange({ isActive }) {
       isLocked.value = true
     }
     lastHiddenAt = 0
+  }
+}
+
+// ===== 自动锁守卫：包裹会短暂把 App 顶到后台的系统弹窗（指纹验证、分享面板） =====
+let autoLockSuspendCount = 0
+
+/**
+ * 守卫期间挂起自动锁定判定，结束并延迟 1 秒后恢复
+ * 彻底杜绝「指纹刚通过 → appStateChange 立即重锁」的死循环
+ */
+export async function runWithoutAutoLock(asyncFn) {
+  autoLockSuspendCount += 1
+  try {
+    return await asyncFn()
+  } finally {
+    setTimeout(() => {
+      autoLockSuspendCount = Math.max(0, autoLockSuspendCount - 1)
+    }, 1000)
   }
 }
 
@@ -116,7 +136,8 @@ export function usePrivacyLock() {
       isLocked.value = false
     }
 
-    if (!visibilityBound && typeof document !== 'undefined') {
+    // Web 端仍用 visibilitychange；原生端只用 appStateChange，避免双监听竞争
+    if (!visibilityBound && typeof document !== 'undefined' && !isNativeApp()) {
       document.addEventListener('visibilitychange', handleVisibilityChange)
       visibilityBound = true
     }
@@ -175,7 +196,8 @@ export function usePrivacyLock() {
     if (!enabled.value || !biometricEnabled.value) {
       return { ok: false, error: '未启用生物识别' }
     }
-    const res = await verifyBiometric('解锁暖账')
+    // 生物识别弹窗会把 App 短暂顶到后台，守卫期间不触发自动锁定
+    const res = await runWithoutAutoLock(() => verifyBiometric('解锁暖账'))
     if (res.ok) {
       failedCount.value = 0
       lockUntil.value = 0

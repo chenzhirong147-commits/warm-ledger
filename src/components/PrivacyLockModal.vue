@@ -2,6 +2,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { Lock, Delete, X, ShieldCheck, Fingerprint } from 'lucide-vue-next'
 import { usePrivacyLock } from '../composables/usePrivacyLock'
+import { useBackClose } from '../composables/useBackClose'
 import { showToast } from '../composables/useLedger'
 import { isNativeApp } from '../platform/native'
 
@@ -11,6 +12,12 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'done'])
+
+// 设置/修改/关闭模式下，系统返回键优先关闭本弹层；解锁态不允许返回键绕过
+useBackClose(
+  computed(() => props.open && props.mode !== 'unlock'),
+  () => emit('close')
+)
 
 const { setPin, verifyPin, unlockWithPin, unlockWithBiometric, disableLock, lockUntil, biometricEnabled } = usePrivacyLock()
 
