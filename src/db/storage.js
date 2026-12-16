@@ -146,12 +146,10 @@ const STORAGE_METHODS = [
   'replaceAllData'
 ]
 
-let nativeReady = null
-
+// initSqlite 内部自带幂等缓存与失败重置，这里不再缓存 Promise，避免单次瞬态失败被永久锁死
 async function backend() {
   if (!isNativeApp()) return dexieBackend
-  if (!nativeReady) nativeReady = initSqlite()
-  await nativeReady
+  await initSqlite()
   return sqliteBackend
 }
 

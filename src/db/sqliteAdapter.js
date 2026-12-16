@@ -108,6 +108,20 @@ async function ensureConnection() {
   return connection
 }
 
+/** 热更新重载前优雅关闭连接并清空缓存，避免原生残留句柄影响新页面初始化 */
+export async function closeSqliteConnection() {
+  const conn = connection
+  connection = null
+  readyPromise = null
+  if (!conn) return
+  try {
+    const isOpen = await conn.isDBOpen()
+    if (isOpen?.result) await conn.close()
+  } catch {
+    // 已关闭或连接失效时安全忽略
+  }
+}
+
 /** 初始化连接与表结构，并执行一次 IndexedDB → SQLite 无损迁移；失败可重试 */
 export function initSqlite() {
   if (!readyPromise) {

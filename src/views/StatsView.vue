@@ -18,6 +18,7 @@ import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
 import ReportPosterModal from '../components/ReportPosterModal.vue'
 import { useLedger } from '../composables/useLedger'
+import { useTheme } from '../composables/useTheme'
 import {
   formatMoney,
   formatMonthLabel,
@@ -44,6 +45,23 @@ function initChart(el) {
 const emit = defineEmits(['edit-tx'])
 
 const { transactions, categoryMap } = useLedger()
+const { isDarkTheme } = useTheme()
+
+// ECharts 画布不感知 CSS 变量，按当前主题返回动态配色
+function chartPalette() {
+  const dark = isDarkTheme.value
+  return {
+    tooltipBg: dark ? '#2b2520' : '#FFFDF9',
+    tooltipBorder: dark ? '#4a3e34' : '#EDE4D8',
+    tooltipText: dark ? '#EFE5D9' : '#3D352E',
+    legendText: dark ? '#a3968a' : '#7A6C60',
+    axisLine: dark ? '#3d352d' : '#E8DDD0',
+    splitLine: dark ? '#2f2822' : '#F3EAE0',
+    axisLabel: dark ? '#96887B' : '#9A8B7E',
+    pieBorder: dark ? '#26211d' : '#FFFDF9',
+    emptyRing: dark ? '#322b25' : '#EFE7DC'
+  }
+}
 
 const periodMode = ref('month') // 'month' | 'year' | 'custom'
 const statMode = ref('expense') // 'expense' | 'income' | 'compare'
@@ -383,6 +401,7 @@ function disposeCharts() {
 }
 
 function renderCharts() {
+  const palette = chartPalette()
   if (statMode.value === 'compare') {
     lineChart?.dispose()
     pieChart?.dispose()
@@ -396,28 +415,28 @@ function renderCharts() {
         ...CHART_ANIM,
         legend: {
           top: 0,
-          textStyle: { color: '#7A6C60', fontSize: 11 },
+          textStyle: { color: palette.legendText, fontSize: 11 },
           itemWidth: 10,
           itemHeight: 10
         },
         grid: { top: 32, right: 12, bottom: 24, left: 46 },
         tooltip: {
           trigger: 'axis',
-          backgroundColor: '#FFFDF9',
-          borderColor: '#EDE4D8',
-          textStyle: { color: '#3D352E', fontSize: 12 }
+          backgroundColor: palette.tooltipBg,
+          borderColor: palette.tooltipBorder,
+          textStyle: { color: palette.tooltipText, fontSize: 12 }
         },
         xAxis: {
           type: 'category',
           data: buckets.map((b) => b.label),
-          axisLine: { lineStyle: { color: '#E8DDD0' } },
-          axisLabel: { color: '#9A8B7E', fontSize: 10 },
+          axisLine: { lineStyle: { color: palette.axisLine } },
+          axisLabel: { color: palette.axisLabel, fontSize: 10 },
           axisTick: { show: false }
         },
         yAxis: {
           type: 'value',
-          splitLine: { lineStyle: { color: '#F3EAE0', type: 'dashed' } },
-          axisLabel: { color: '#9A8B7E', fontSize: 10 }
+          splitLine: { lineStyle: { color: palette.splitLine, type: 'dashed' } },
+          axisLabel: { color: palette.axisLabel, fontSize: 10 }
         },
         series: [
           {
@@ -465,9 +484,9 @@ function renderCharts() {
       grid: { top: 18, right: 12, bottom: 24, left: 42 },
       tooltip: {
         trigger: 'axis',
-        backgroundColor: '#FFFDF9',
-        borderColor: '#EDE4D8',
-        textStyle: { color: '#3D352E', fontSize: 12 },
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        textStyle: { color: palette.tooltipText, fontSize: 12 },
         formatter: (params) => {
           const p = params[0]
           return `${p.axisValue}<br/><b>¥${formatMoney(p.value)}</b>`
@@ -476,14 +495,14 @@ function renderCharts() {
       xAxis: {
         type: 'category',
         data: trendSeries.value.labels,
-        axisLine: { lineStyle: { color: '#E8DDD0' } },
-        axisLabel: { color: '#9A8B7E', fontSize: 10 },
+        axisLine: { lineStyle: { color: palette.axisLine } },
+        axisLabel: { color: palette.axisLabel, fontSize: 10 },
         axisTick: { show: false }
       },
       yAxis: {
         type: 'value',
-        splitLine: { lineStyle: { color: '#F3EAE0', type: 'dashed' } },
-        axisLabel: { color: '#9A8B7E', fontSize: 10 }
+        splitLine: { lineStyle: { color: palette.splitLine, type: 'dashed' } },
+        axisLabel: { color: palette.axisLabel, fontSize: 10 }
       },
       series: [
         {
@@ -517,9 +536,9 @@ function renderCharts() {
       ...CHART_ANIM,
       tooltip: {
         trigger: 'item',
-        backgroundColor: '#FFFDF9',
-        borderColor: '#EDE4D8',
-        textStyle: { color: '#3D352E', fontSize: 12 },
+        backgroundColor: palette.tooltipBg,
+        borderColor: palette.tooltipBorder,
+        textStyle: { color: palette.tooltipText, fontSize: 12 },
         formatter: (p) => `${p.name}<br/><b>¥${formatMoney(p.value)}</b> (${p.percent}%)`
       },
       series: [
@@ -530,13 +549,13 @@ function renderCharts() {
           avoidLabelOverlap: true,
           itemStyle: {
             borderRadius: 8,
-            borderColor: '#FFFDF9',
+            borderColor: palette.pieBorder,
             borderWidth: 2
           },
           label: { show: false },
           data: pieData.length
             ? pieData
-            : [{ name: '暂无数据', value: 1, itemStyle: { color: '#EFE7DC' } }]
+            : [{ name: '暂无数据', value: 1, itemStyle: { color: palette.emptyRing } }]
         }
       ]
     })
@@ -586,7 +605,7 @@ onBeforeUnmount(() => {
 })
 
 watch(
-  [periodMode, statMode, selectedMonth, selectedYear, customStart, customEnd, transactions],
+  [periodMode, statMode, selectedMonth, selectedYear, customStart, customEnd, transactions, isDarkTheme],
   async () => {
     if (!isActive) return
     await nextTick()

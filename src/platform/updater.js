@@ -5,6 +5,7 @@
 import { registerPlugin } from '@capacitor/core'
 import { isNativeApp } from './native'
 import { runWithoutAutoLock, armAutoLockBypass } from '../composables/usePrivacyLock'
+import { closeSqliteConnection } from '../db/sqliteAdapter'
 
 const AppUpdater = registerPlugin('AppUpdater')
 
@@ -235,6 +236,8 @@ export async function fetchManifest(url, mirrorPrefix = '') {
 
 export async function applyWebBundle({ url, version, sha256 }) {
   if (!isNativeApp()) throw new Error('浏览器环境不支持热更新，请刷新页面获取最新版本')
+  // 重载 WebView 前先释放数据库连接，确保数据安全落盘且新页面可干净重连
+  await closeSqliteConnection().catch(() => {})
   return AppUpdater.downloadAndApplyWebBundle({
     url,
     version,
@@ -253,6 +256,7 @@ export async function confirmBundleReady() {
 
 export async function resetToBuiltInBundle() {
   if (!isNativeApp()) return
+  await closeSqliteConnection().catch(() => {})
   await AppUpdater.resetToBuiltIn()
 }
 

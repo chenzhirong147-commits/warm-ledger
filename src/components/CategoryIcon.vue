@@ -26,9 +26,9 @@ const iconSize = computed(() => {
 
 <template>
   <div
-    class="inline-flex items-center justify-center shrink-0 transition-transform"
+    class="cat-icon-box inline-flex items-center justify-center shrink-0 transition-transform"
     :class="boxClass"
-    :style="{ backgroundColor: bg, color: color }"
+    :style="{ backgroundColor: bg, color: color, '--cat-color': color }"
   >
     <component :is="iconComp" :size="iconSize" :stroke-width="2" />
   </div>

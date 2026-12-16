@@ -370,9 +370,17 @@ function resetFilters() {
   rangeEnd.value = ''
 }
 
-// ===== 批量多选 =====
+// 批量多选
+
+let lastLongPressAt = 0
+let lastLongPressId = null
 
 function toggleCheck(id) {
+  // 长按进入多选后松手会紧跟一次 click，忽略该次切换避免把刚勾选的条目反选掉
+  if (lastLongPressId === id && Date.now() - lastLongPressAt < 350) {
+    lastLongPressId = null
+    return
+  }
   const idx = checkedIds.value.indexOf(id)
   if (idx >= 0) checkedIds.value.splice(idx, 1)
   else checkedIds.value.push(id)
@@ -382,6 +390,16 @@ function exitMultiSelect() {
   multiSelectMode.value = false
   checkedIds.value = []
 }
+
+function switchToCalendar() {
+  // 切到日历视图时自动退出多选，避免状态残留
+  exitMultiSelect()
+  viewMode.value = 'calendar'
+  if (!calendarActiveDay.value.startsWith(selectedMonth.value)) syncCalendarActiveDay(selectedMonth.value)
+}
+
+// 系统返回键优先退出多选
+useBackClose(multiSelectMode, exitMultiSelect)
 
 function toggleSelectAllVisible() {
   const ids = paginatedTransactions.value.map((t) => t.id)
@@ -417,6 +435,7 @@ async function handleBulkTag() {
 
 // 长按条目进入多选模式并勾选该笔
 let longPressTimer = null
+let longPressFired = false
 
 // 批量改分类 / 打标签弹层
 const batchCatOpen = ref(false)
@@ -447,22 +466,35 @@ function openBatchCategory() {
 
 function onItemTouchStart(id, e) {
   if (!multiSelectMode.value && e.touches?.length === 1) {
+    longPressFired = false
     longPressTimer = setTimeout(() => {
+      longPressTimer = null
+      longPressFired = true
       multiSelectMode.value = true
       checkedIds.value = [id]
+      lastLongPressAt = Date.now()
+      lastLongPressId = id
       if (navigator.vibrate) navigator.vibrate(30)
     }, 550)
   }
 }
 
 function onItemTouchMove() {
-  if (longPressTimer) clearTimeout(longPressTimer)
-  longPressTimer = null
+  if (longPressTimer) {
+    clearTimeout(longPressTimer)
+    longPressTimer = null
+  }
+  // 已触发的长按保留 longPressFired，微动也不关闭松手 click 忽略窗口
 }
 
 function onItemTouchEnd() {
   if (longPressTimer) clearTimeout(longPressTimer)
   longPressTimer = null
+  // 长按触发后松手才产生 click，把忽略窗口的起点刷新到松手时刻（兼容长按后继续按住）
+  if (longPressFired) {
+    lastLongPressAt = Date.now()
+    longPressFired = false
+  }
 }
 </script>
 
@@ -679,7 +711,7 @@ function onItemTouchEnd() {
     </div>
 
     <!-- 列表 / 日历视图切换 -->
-    <div class="flex items-center justify-between gap-2 flex-wrap">
+    <div class="flex items-center justify-between gap-2">
       <div class="inline-flex p-1 rounded-full journal-segment shrink-0">
         <button
           class="px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
@@ -692,30 +724,38 @@ function onItemTouchEnd() {
         <button
           class="px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
           :class="viewMode === 'calendar' ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
-          @click="
-            viewMode = 'calendar';
-            if (!calendarActiveDay.startsWith(selectedMonth)) syncCalendarActiveDay(selectedMonth)
-          "
+          @click="switchToCalendar"
         >
           <CalendarDays :size="13" />
           收支日历
         </button>
-        <button
-          class="px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
-          :class="multiSelectMode ? 'bg-[#D97757] text-white' : 'text-[#8C7E72]'"
-          @click="multiSelectMode ? exitMultiSelect() : (multiSelectMode = true)"
-        >
-          <ListChecks :size="13" />
-          {{ multiSelectMode ? '退出多选' : '多选' }}
-        </button>
       </div>
 
-      <span v-if="multiSelectMode" class="text-[11px] font-semibold text-[#D97757] num-font ml-auto whitespace-nowrap">
-        已选 {{ checkedIds.length }} 笔
-      </span>
-      <span v-else class="text-[11px] text-[#9A8B7E] ml-auto whitespace-nowrap">
-        {{ viewMode === 'list' ? '左滑/长按可多选或删除' : '点击日期查看当天账单' }}
-      </span>
+      <!-- 右侧独立批量入口：常态显示「批量」，多选态显示已选笔数与「完成」 -->
+      <div
+        v-if="viewMode === 'list' && (multiSelectMode || filteredTransactions.length > 0)"
+        class="flex items-center gap-1.5 shrink-0"
+      >
+        <template v-if="multiSelectMode">
+          <span class="text-[11px] font-semibold text-[#D97757] num-font whitespace-nowrap">
+            已选 {{ checkedIds.length }} 笔
+          </span>
+          <button
+            class="px-2.5 py-1 rounded-full bg-[#D97757] text-white text-[11px] font-semibold active:scale-95 transition whitespace-nowrap"
+            @click="exitMultiSelect"
+          >
+            完成
+          </button>
+        </template>
+        <button
+          v-else
+          class="px-2.5 py-1 rounded-full bg-[#FFFDF9] border border-[#EDE4D8] text-[11px] font-semibold text-[#7A6C60] inline-flex items-center gap-1 active:scale-95 transition whitespace-nowrap"
+          @click="multiSelectMode = true"
+        >
+          <ListChecks :size="13" />
+          批量
+        </button>
+      </div>
     </div>
 
     <!-- ============ 模式一：账单列表 ============ -->
@@ -951,6 +991,11 @@ function onItemTouchEnd() {
           载入示例账单体验一下
         </button>
       </div>
+
+      <!-- 列表底部操作提示（不占顶部空间） -->
+      <p v-if="filteredTransactions.length" class="text-center text-[10px] text-[#B9AB9D] py-1">
+        左滑可再记或删除 · 长按可快速多选
+      </p>
 
       <!-- 批量操作条（多选模式下出现） -->
       <div

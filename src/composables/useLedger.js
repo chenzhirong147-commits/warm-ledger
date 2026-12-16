@@ -127,9 +127,11 @@ export function useLedger() {
       initRetryCount += 1
       console.warn('[warm-ledger] 数据初始化失败，准备重试:', err)
       if (initRetryCount <= 3) {
+        // 首次重试仅等待 250ms，覆盖热重载瞬间原生桥接尚未就绪的场景；后续放宽间隔
+        const delay = initRetryCount === 1 ? 250 : 1500
         setTimeout(() => {
           init().catch(() => {})
-        }, 1500)
+        }, delay)
       }
     }
   }

@@ -265,3 +265,94 @@ input[type='number'] {
 .theme-dark .pin-key:active:not(:disabled) {
   background-color: #322b25;
 }
+
+/* ===== 暖夜手账深色模式补全（底部导航 / 浮层 / 表单 / 弹窗等漏网点） ===== */
+
+/* MainShell：底部导航栏半透明底 + 悬浮加号白环 */
+.theme-dark .bg-\[\#FFFDF9\]\/92 {
+  background-color: #221d19;
+}
+.theme-dark .ring-\[\#FAF6F0\] {
+  --tw-ring-color: #1c1815;
+}
+
+/* 首页 / 明细 / 筛选：日期分组头、筛选选中胶囊、悬停按压态 */
+.theme-dark .bg-\[\#FAF5EE\]\/80 {
+  background-color: #2b2520;
+}
+.theme-dark .bg-\[\#3D352E\] {
+  background-color: #4d4239;
+}
+.theme-dark .bg-\[\#3D352E\]\/95 {
+  background-color: #3a322b;
+  box-shadow: inset 0 0 0 1px #4a3e34;
+}
+.theme-dark .bg-\[\#F8DFD4\] {
+  background-color: #4a362c;
+}
+.theme-dark .bg-\[\#FAD7D7\] {
+  background-color: #4c2b2b;
+}
+
+/* 边框：备份提醒蓝框 / 赤陶浅框 / 悬浮操作栏 */
+.theme-dark .border-\[\#D4E4F2\] {
+  border-color: #34475a;
+}
+.theme-dark .border-\[\#E8B8A6\],
+.theme-dark .border-\[\#E6C5B4\],
+.theme-dark .border-\[\#EBC9B8\] {
+  border-color: #634235;
+}
+.theme-dark .border-\[\#E8D5C5\] {
+  border-color: #4a3e34;
+}
+.theme-dark .border-\[\#EFE6DA\]\/80,
+.theme-dark .border-\[\#C9B9A8\] {
+  border-color: #3d352d;
+}
+
+/* 记账页：模板栏 / 金额栏 / 小票辅助区 */
+.theme-dark .bg-\[\#F3E9DC\]\/90 {
+  background-color: #2b2520;
+}
+.theme-dark .bg-\[\#F3ECE2\]\/60,
+.theme-dark .bg-\[\#ECE2D5\] {
+  background-color: #322b25;
+}
+
+/* 统计 / 设置 / 各类弹窗 */
+.theme-dark .bg-\[\#FCEEE8\]\/70,
+.theme-dark .bg-\[\#FCEEE8\]\/75 {
+  background-color: #3a2b22;
+}
+.theme-dark .bg-\[\#E9F5EE\]\/60 {
+  background-color: #22312a;
+}
+.theme-dark .bg-\[\#F1E8DC\],
+.theme-dark .bg-\[\#EAE0D3\] {
+  background-color: #322b25;
+}
+.theme-dark .bg-\[\#F7DFD3\] {
+  background-color: #4a362c;
+}
+.theme-dark .bg-\[\#FBE3E3\] {
+  background-color: #4a2929;
+}
+.theme-dark .bg-\[\#FFFDF9\]\/70 {
+  background-color: #26211d;
+}
+.theme-dark .text-\[\#4F443B\] {
+  color: #dfd4c6;
+}
+.theme-dark .text-\[\#B9AB9D\],
+.theme-dark .text-\[\#C9B9A8\] {
+  color: #7a6e63;
+}
+.theme-dark .ring-\[\#DFD2C0\] {
+  --tw-ring-color: #3d352d;
+}
+
+/* 分类图标浅底柔化：按主色混入深暖底，保留色彩辨识度 */
+.theme-dark .cat-icon-box {
+  background-color: color-mix(in srgb, var(--cat-color, #D97757) 20%, #2b2520) !important;
+}
