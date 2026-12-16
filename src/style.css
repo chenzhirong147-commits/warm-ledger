@@ -172,7 +172,8 @@ input[type='number'] {
 .theme-dark .border-\[\#F2DFBA\] {
   border-color: #3d352d;
 }
-.theme-dark .divide-\[\#F4ECE1\] > :not([hidden]) ~ :not([hidden]) {
+/* Tailwind v4 的 divide-y 以 :not(:last-child) 为每个子项加下边框，覆盖需同步该匹配模式 */
+.theme-dark .divide-\[\#F4ECE1\] > :not(:last-child) {
   border-color: #332c26;
 }
 .theme-dark .border-\[\#F4ECE1\] {
