@@ -13,6 +13,8 @@ android/build/
 android/local.properties
 android/app/*.keystore
 android/key.properties
+# 正式签名密钥本地备份目录（含私钥/密码，严禁提交）
+signing/
 android/.idea/
 android/capacitor-cordova-android-plugins/
 
