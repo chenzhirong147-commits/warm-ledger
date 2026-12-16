@@ -10,6 +10,8 @@ on:
       - 'public/**'
       - 'scripts/**'
       - 'package.json'
+      - 'index.html'
+      - 'vite.config.js'
       - 'capacitor.config.json'
       - '.github/workflows/android-apk.yml'
   workflow_dispatch:
@@ -81,7 +83,16 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "$KEYSTORE_BASE64" | base64 -d > android/app/warm-ledger.keystore
+          if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "错误：已配置 KEYSTORE_BASE64，但缺少 KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD"
+            exit 1
+          fi
+          # 兼容 Windows 换行、空格或 CertUtil 头尾标记
+          printf '%s' "$KEYSTORE_BASE64" \
+            | sed '/-----BEGIN/d;/-----END/d' \
+            | tr -d '[:space:]' \
+            | base64 -d > android/app/warm-ledger.keystore
+          test -s android/app/warm-ledger.keystore
           cat > android/key.properties <<EOF
           storeFile=warm-ledger.keystore
           storePassword=$KEYSTORE_PASSWORD

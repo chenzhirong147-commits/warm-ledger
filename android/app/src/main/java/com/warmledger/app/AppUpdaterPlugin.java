@@ -474,7 +474,10 @@ public class AppUpdaterPlugin extends Plugin {
             if (status < 200 || status >= 300) {
                 throw new IOException("HTTP " + status);
             }
-            long total = conn.getContentLengthLong();
+            // getContentLengthLong 为 API 24+ 新增，minSdk=23 下直接调用会触发 Release Lint NewApi 报错
+            long total = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                    ? conn.getContentLengthLong()
+                    : conn.getContentLength();
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(dest)) {
                 byte[] buf = new byte[16 * 1024];
