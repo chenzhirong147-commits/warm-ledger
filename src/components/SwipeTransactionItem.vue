@@ -13,10 +13,12 @@ import { formatMoney } from '../utils/format'
 
 const props = defineProps({
   tx: { type: Object, required: true },
-  category: { type: Object, default: null }
+  category: { type: Object, default: null },
+  multiSelectMode: { type: Boolean, default: false },
+  checked: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['edit', 'duplicate', 'delete'])
+const emit = defineEmits(['edit', 'duplicate', 'delete', 'tag-click', 'toggle-check'])
 
 const ACTION_WIDTH = 124
 const OPEN_THRESHOLD = 36
@@ -54,6 +56,12 @@ function onTouchStart(e) {
 
 function onTouchMove(e) {
   if (!isDragging.value || e.touches.length !== 1) return
+  // 多选模式下禁用左滑，避免与勾选交互冲突
+  if (props.multiSelectMode) {
+    isDragging.value = false
+    offsetX.value = 0
+    return
+  }
   const dx = e.touches[0].clientX - startX
   const dy = e.touches[0].clientY - startY
 
@@ -82,6 +90,12 @@ function finishSwipe() {
   if (!isDragging.value) return
   isDragging.value = false
 
+  // 多选模式下不做左滑判定
+  if (props.multiSelectMode) {
+    lockedAxis = null
+    return
+  }
+
   if (lockedAxis === 'x') {
     lastSwipeEndTime = Date.now()
     const elapsed = Math.max(1, Date.now() - startTime)
@@ -108,6 +122,11 @@ function finishSwipe() {
 }
 
 function handleMainClick() {
+  // 多选模式下点击整行切换勾选状态
+  if (props.multiSelectMode) {
+    emit('toggle-check', props.tx.id)
+    return
+  }
   // 刚结束水平滑动时不误触点击编辑
   if (Date.now() - lastSwipeEndTime < 260) return
 
@@ -164,7 +183,10 @@ function handleDelete() {
     <!-- 主内容行 -->
     <div
       class="relative z-10 touch-pan-y bg-[#FFFDF9] flex items-center justify-between gap-3 px-4 py-3 cursor-pointer active:bg-[#FAF5EE]"
-      :class="isDragging ? '' : 'transition-transform duration-200 ease-out'"
+      :class="[
+        isDragging ? '' : 'transition-transform duration-200 ease-out',
+        props.multiSelectMode && props.checked ? 'bg-[#FAF5EE]' : ''
+      ]"
       :style="{ transform: `translate3d(${offsetX}px, 0, 0)` }"
       @touchstart.passive="onTouchStart"
       @touchmove="onTouchMove"
@@ -173,6 +195,16 @@ function handleDelete() {
       @click="handleMainClick"
     >
       <div class="flex items-center gap-3 min-w-0">
+        <!-- 多选勾选框 -->
+        <button
+          v-if="props.multiSelectMode"
+          type="button"
+          class="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition"
+          :class="props.checked ? 'bg-[#D97757] border-[#D97757] text-white' : 'bg-[#FAF5EE] border-[#D7C9BA]'"
+          @click.stop="emit('toggle-check', props.tx.id)"
+        >
+          <svg v-if="props.checked" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
+        </button>
         <CategoryIcon
           :icon="category?.icon"
           :color="category?.color"
@@ -185,6 +217,19 @@ function handleDelete() {
           </div>
           <div v-if="tx.note" class="text-xs text-[#9A8B7E] truncate mt-0.5">
             {{ tx.note }}
+          </div>
+          <!-- 标签徽章（点击筛选同标签账单） -->
+          <div v-if="(tx.tags || []).length" class="flex items-center gap-1 mt-1 flex-wrap" @click.stop>
+            <button
+              v-for="t in tx.tags"
+              :key="t"
+              type="button"
+              class="px-1.5 py-0.5 rounded-md bg-[#FCEEE8] text-[#D97757] text-[10px] font-medium active:scale-95 transition"
+              title="点击筛选该标签"
+              @click="emit('tag-click', t)"
+            >
+              #{{ t }}
+            </button>
           </div>
         </div>
       </div>

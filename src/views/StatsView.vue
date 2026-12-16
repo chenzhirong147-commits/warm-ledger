@@ -354,6 +354,23 @@ const categoryRanking = computed(() => {
     })
 })
 
+// 标签排行：周期内带标签的账单按标签聚合
+const tagRanking = computed(() => {
+  const map = new Map()
+  for (const tx of scopedTransactions.value) {
+    for (const t of Array.isArray(tx.tags) ? tx.tags : []) {
+      if (!map.has(t)) map.set(t, { tag: t, expense: 0, income: 0, count: 0 })
+      const entry = map.get(t)
+      if (tx.type === 'expense') entry.expense += Number(tx.amount)
+      else entry.income += Number(tx.amount)
+      entry.count++
+    }
+  }
+  return Array.from(map.values())
+    .sort((a, b) => b.expense + b.income - (a.expense + a.income))
+    .slice(0, 12)
+})
+
 function disposeCharts() {
   lineChart?.dispose()
   pieChart?.dispose()
@@ -798,6 +815,31 @@ watch(
         <p v-else class="text-center text-xs text-[#9A8B7E] py-4">
           该时间段暂无{{ statMode === 'expense' ? '支出' : '收入' }}数据
         </p>
+      </div>
+
+      <!-- 标签排行（周期内打标签的账单聚合） -->
+      <div v-if="tagRanking.length" class="journal-card rounded-[22px] p-4 space-y-2.5">
+        <h2 class="text-sm font-bold text-[#3D352E]">标签排行</h2>
+        <div class="space-y-2">
+          <div
+            v-for="item in tagRanking"
+            :key="item.tag"
+            class="flex items-center justify-between px-3 py-2 rounded-xl bg-[#FAF5EE]"
+          >
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-[#3D352E] truncate">#{{ item.tag }}</div>
+              <div class="text-[11px] text-[#9A8B7E]">{{ item.count }} 笔记录</div>
+            </div>
+            <div class="flex items-center gap-2.5 shrink-0 text-xs font-bold num-font">
+              <span v-if="item.expense > 0" class="text-[#D95D5D]">
+                支 ¥{{ formatMoney(item.expense) }}
+              </span>
+              <span v-if="item.income > 0" class="text-[#529471]">
+                收 ¥{{ formatMoney(item.income) }}
+              </span>
+            </div>
+          </div>
+        </div>
       </div>
     </template>
 

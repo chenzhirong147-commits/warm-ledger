@@ -126,14 +126,29 @@ export function useLedger() {
       })
   })
 
-  async function saveTransaction(payload) {
+// 归一化标签数组：去 #、去空白、去重、最多 8 个每个 12 字
+function cleanTags(tags) {
+  if (!Array.isArray(tags)) return []
+  return [
+    ...new Set(
+      tags
+        .map((t) => String(t).trim().replace(/^#/, '').slice(0, 12))
+        .filter(Boolean)
+    )
+  ].slice(0, 8)
+}
+
+async function saveTransaction(payload) {
     const record = {
       type: payload.type,
       amount: Math.round(Number(payload.amount) * 100) / 100,
       categoryId: payload.categoryId,
       date: payload.date || getTodayStr(),
       note: (payload.note || '').trim(),
-      createdAt: payload.createdAt || Date.now()
+      createdAt: payload.createdAt || Date.now(),
+      tags: cleanTags(payload.tags),
+      externalId: payload.externalId || '',
+      txTime: payload.txTime || ''
     }
     if (payload.id) {
       await storage.putTransaction({ ...record, id: payload.id })
@@ -413,6 +428,56 @@ export function useLedger() {
     showToast('已清空所有账单记录')
   }
 
+  // ===== 批量多选操作 =====
+
+  /** 批量修改分类 / 追加标签（changes: { categoryId?, tags? }） */
+  async function bulkUpdateTransactions(ids, changes) {
+    if (!ids?.length) return 0
+    let count = 0
+    for (const id of ids) {
+      const tx = await storage.getTransaction(id)
+      if (!tx) continue
+      const next = { ...tx }
+      if (changes.categoryId) next.categoryId = changes.categoryId
+      if (Array.isArray(changes.tags) && changes.tags.length) {
+        next.tags = [...new Set([...(next.tags || []), ...changes.tags])]
+      }
+      await storage.putTransaction(next)
+      count++
+    }
+    await reloadTransactions()
+    return count
+  }
+
+  /** 批量删除（支持 5 秒撤销） */
+  async function bulkDeleteTransactions(ids, withUndo = true) {
+    if (!ids?.length) return 0
+    const originals = []
+    for (const id of ids) {
+      const tx = await storage.getTransaction(id)
+      if (!tx) continue
+      originals.push(tx)
+      await storage.deleteTransaction(id)
+    }
+    await reloadTransactions()
+
+    if (withUndo && originals.length) {
+      showToast(
+        `已删除 ${originals.length} 笔账单`,
+        {
+          label: '撤销',
+          handler: async () => {
+            for (const tx of originals) await storage.putTransaction(tx)
+            await reloadTransactions()
+            showToast('已恢复所选账单')
+          }
+        },
+        5000
+      )
+    }
+    return originals.length
+  }
+
   return {
     initialized,
     transactions,
@@ -447,6 +512,8 @@ export function useLedger() {
     confirmPendingRecurring,
     skipPendingRecurring,
     seedDemoData,
-    clearAllTransactions
+    clearAllTransactions,
+    bulkUpdateTransactions,
+    bulkDeleteTransactions
   }
 }

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown, Plus } from 'lucide-vue-next'
+import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown, Plus, X } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
@@ -35,10 +35,42 @@ const categoryId = ref('')
 const date = ref(getTodayStr())
 const note = ref('')
 const expr = ref('0')
+const formTags = ref([]) // 本笔记绑定的标签
+const tagInputOpen = ref(false)
+const tagInput = ref('')
 const datePickerOpen = ref(false)
 const isKeypadOpen = ref(false)
 const isNoteFocused = ref(false)
 const noteInputEl = ref(null)
+
+// 历史常用标签（按使用频次取前 8，排除已选）
+const commonTags = computed(() => {
+  const freq = new Map()
+  for (const tx of transactions.value) {
+    for (const t of Array.isArray(tx.tags) ? tx.tags : []) {
+      freq.set(t, (freq.get(t) || 0) + 1)
+    }
+  }
+  return [...freq.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([t]) => t)
+    .filter((t) => !formTags.value.includes(t))
+    .slice(0, 8)
+})
+
+function addTag(t) {
+  const clean = String(t).trim().replace(/^#/, '').slice(0, 12)
+  if (!clean) return
+  if (!formTags.value.includes(clean) && formTags.value.length < 8) {
+    formTags.value.push(clean)
+  }
+  tagInput.value = ''
+  tagInputOpen.value = false
+}
+
+function removeTag(t) {
+  formTags.value = formTags.value.filter((x) => x !== t)
+}
 
 function dismissNoteKeyboard() {
   noteInputEl.value?.blur()
@@ -80,6 +112,9 @@ function initNewForm() {
   const preset = typeof route.query.date === 'string' ? route.query.date : ''
   date.value = /^\d{4}-\d{2}-\d{2}$/.test(preset) ? preset : getTodayStr()
   note.value = ''
+  formTags.value = []
+  tagInputOpen.value = false
+  tagInput.value = ''
   expr.value = '0'
   isKeypadOpen.value = false
   isNoteFocused.value = false
@@ -91,6 +126,7 @@ function fillFromTx(tx) {
   categoryId.value = tx.categoryId
   date.value = tx.date
   note.value = tx.note || ''
+  formTags.value = Array.isArray(tx.tags) ? [...tx.tags] : []
   expr.value = String(Number(tx.amount))
   isKeypadOpen.value = true
 }
@@ -261,7 +297,8 @@ async function pressSubmit() {
     amount,
     categoryId: categoryId.value,
     date: date.value,
-    note: note.value
+    note: note.value,
+    tags: formTags.value
   })
   showToast(editingTx.value ? '账单已更新' : '记账成功')
   hapticSuccess()
@@ -289,7 +326,8 @@ async function saveAndContinue() {
     amount,
     categoryId: categoryId.value,
     date: date.value,
-    note: note.value
+    note: note.value,
+    tags: formTags.value
   })
   showToast('记账成功，可继续记下一笔')
   hapticSuccess()
@@ -494,6 +532,49 @@ async function handleDelete() {
               @click="note = s"
             >
               {{ s }}
+            </button>
+          </div>
+          <!-- 标签胶囊栏：常用标签一键点选 + #自定义创建 -->
+          <div
+            v-if="formTags.length || commonTags.length || tagInputOpen"
+            class="mt-2 flex items-center gap-1.5 flex-wrap"
+          >
+            <button
+              v-for="t in formTags"
+              :key="t"
+              type="button"
+              class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[#D97757] text-white inline-flex items-center gap-0.5 active:scale-95 transition"
+              title="点击移除"
+              @click="removeTag(t)"
+            >
+              #{{ t }}
+              <X :size="10" />
+            </button>
+            <button
+              v-for="t in commonTags"
+              :key="t"
+              type="button"
+              class="px-2 py-0.5 rounded-full text-[11px] bg-[#F5EFE6] text-[#6B5D52] active:scale-95 transition"
+              @click="addTag(t)"
+            >
+              #{{ t }}
+            </button>
+            <input
+              v-if="tagInputOpen"
+              v-model="tagInput"
+              maxlength="12"
+              placeholder="新标签"
+              class="w-16 px-1.5 py-0.5 rounded-full bg-[#FFFDF9] border border-[#D97757] text-[11px] outline-none"
+              @keyup.enter="addTag(tagInput)"
+              @blur="tagInputOpen = false"
+            />
+            <button
+              v-else-if="formTags.length < 8"
+              type="button"
+              class="px-2 py-0.5 rounded-full text-[11px] border border-dashed border-[#C9B9A8] text-[#9A8B7E] active:scale-95 transition"
+              @click="tagInputOpen = true"
+            >
+              +自定义
             </button>
           </div>
         </div>

@@ -16,11 +16,16 @@ import {
   Plus,
   Lock,
   Download,
-  Flame
+  Flame,
+  ListChecks,
+  Trash2,
+  Tag,
+  FolderPen
 } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
 import SwipeTransactionItem from '../components/SwipeTransactionItem.vue'
+import CategoryPickerModal from '../components/CategoryPickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
 import { usePrivacyLock } from '../composables/usePrivacyLock'
 import {
@@ -49,7 +54,9 @@ const {
   skipPendingRecurring,
   duplicateTransaction,
   deleteTransaction,
-  seedDemoData
+  seedDemoData,
+  bulkUpdateTransactions,
+  bulkDeleteTransactions
 } = useLedger()
 
 const { enabled: lockEnabled, lockNow } = usePrivacyLock()
@@ -65,6 +72,9 @@ const dayPickerOpen = ref(false)
 const rangePickerTarget = ref('') // '' | 'start' | 'end'
 const searchKeyword = ref('')
 const searchScope = ref('month') // 'month' 仅本月 | 'all' 跨全部历史
+const tagFilter = ref('') // 点击标签徽章进入的一键筛选
+const multiSelectMode = ref(false) // 批量多选模式
+const checkedIds = ref([]) // 多选勾选的账单 id
 const filterType = ref('all') // 'all' | 'expense' | 'income'
 const filterCategoryId = ref('')
 const showFilters = ref(false)
@@ -107,6 +117,9 @@ const filteredTransactions = computed(() => {
     if (rangeEnd.value && tx.date > rangeEnd.value) return false
     if (filterType.value !== 'all' && tx.type !== filterType.value) return false
     if (filterCategoryId.value && tx.categoryId !== filterCategoryId.value) return false
+    if (tagFilter.value && !(Array.isArray(tx.tags) && tx.tags.includes(tagFilter.value))) {
+      return false
+    }
     if (kw) {
       const catName = categoryMap.value.get(tx.categoryId)?.name || ''
       const note = tx.note || ''
@@ -134,6 +147,7 @@ const hasActiveFilter = computed(() =>
     searchKeyword.value.trim() ||
       filterType.value !== 'all' ||
       filterCategoryId.value ||
+      tagFilter.value ||
       selectedDay.value ||
       rangeStart.value ||
       rangeEnd.value
@@ -181,7 +195,7 @@ function handleDismissBackup() {
 }
 
 watch(
-  [selectedMonth, searchKeyword, searchScope, filterType, filterCategoryId, selectedDay, rangeStart, rangeEnd],
+  [selectedMonth, searchKeyword, searchScope, filterType, filterCategoryId, tagFilter, selectedDay, rangeStart, rangeEnd],
   () => {
     visibleCount.value = PAGE_SIZE
   }
@@ -342,9 +356,83 @@ function resetFilters() {
   searchScope.value = 'month'
   filterType.value = 'all'
   filterCategoryId.value = ''
+  tagFilter.value = ''
   selectedDay.value = ''
   rangeStart.value = ''
   rangeEnd.value = ''
+}
+
+// ===== 批量多选 =====
+
+function toggleCheck(id) {
+  const idx = checkedIds.value.indexOf(id)
+  if (idx >= 0) checkedIds.value.splice(idx, 1)
+  else checkedIds.value.push(id)
+}
+
+function exitMultiSelect() {
+  multiSelectMode.value = false
+  checkedIds.value = []
+}
+
+function toggleSelectAllVisible() {
+  const ids = paginatedTransactions.value.map((t) => t.id)
+  const allSelected = ids.every((id) => checkedIds.value.includes(id))
+  if (allSelected) {
+    checkedIds.value = checkedIds.value.filter((id) => !ids.includes(id))
+  } else {
+    checkedIds.value = [...new Set([...checkedIds.value, ...ids])]
+  }
+}
+
+async function handleBulkDelete() {
+  const count = await bulkDeleteTransactions([...checkedIds.value], true)
+  if (count > 0) exitMultiSelect()
+}
+
+async function handleBulkCategory(catId) {
+  await bulkUpdateTransactions([...checkedIds.value], { categoryId: catId })
+  showToast(`已修改 ${checkedIds.value.length} 笔账单分类`)
+  batchCatOpen.value = false
+  exitMultiSelect()
+}
+
+async function handleBulkTag() {
+  const t = batchTagInput.value.trim().replace(/^#/, '').slice(0, 12)
+  if (!t) return
+  await bulkUpdateTransactions([...checkedIds.value], { tags: [t] })
+  showToast(`已为 ${checkedIds.value.length} 笔账单加上 #${t}`)
+  batchTagOpen.value = false
+  batchTagInput.value = ''
+  exitMultiSelect()
+}
+
+// 长按条目进入多选模式并勾选该笔
+let longPressTimer = null
+
+// 批量改分类 / 打标签弹层
+const batchCatOpen = ref(false)
+const batchTagOpen = ref(false)
+const batchTagInput = ref('')
+
+function onItemTouchStart(id, e) {
+  if (!multiSelectMode.value && e.touches?.length === 1) {
+    longPressTimer = setTimeout(() => {
+      multiSelectMode.value = true
+      checkedIds.value = [id]
+      if (navigator.vibrate) navigator.vibrate(30)
+    }, 550)
+  }
+}
+
+function onItemTouchMove() {
+  if (longPressTimer) clearTimeout(longPressTimer)
+  longPressTimer = null
+}
+
+function onItemTouchEnd() {
+  if (longPressTimer) clearTimeout(longPressTimer)
+  longPressTimer = null
 }
 </script>
 
@@ -551,10 +639,21 @@ function resetFilters() {
           <CalendarDays :size="13" />
           收支日历
         </button>
+        <button
+          class="px-3.5 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition"
+          :class="multiSelectMode ? 'bg-[#D97757] text-white' : 'text-[#8C7E72]'"
+          @click="multiSelectMode ? exitMultiSelect() : (multiSelectMode = true)"
+        >
+          <ListChecks :size="13" />
+          {{ multiSelectMode ? '退出多选' : '多选' }}
+        </button>
       </div>
 
-      <span class="text-[11px] text-[#9A8B7E]">
-        {{ viewMode === 'list' ? '左滑/悬停可再记或删除' : '点击日期查看当天账单' }}
+      <span v-if="multiSelectMode" class="text-[11px] font-semibold text-[#D97757] num-font">
+        已选 {{ checkedIds.length }} 笔
+      </span>
+      <span v-else class="text-[11px] text-[#9A8B7E]">
+        {{ viewMode === 'list' ? '左滑/长按可多选或删除' : '点击日期查看当天账单' }}
       </span>
     </div>
 
@@ -699,6 +798,15 @@ function resetFilters() {
             <span v-if="filteredSummary.income > 0" class="text-[#529471]">
               收 ¥{{ formatMoney(filteredSummary.income) }}
             </span>
+            <button
+              v-if="tagFilter"
+              class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#FCEEE8] text-[#D97757] font-medium active:scale-95"
+              title="点击取消标签筛选"
+              @click="tagFilter = ''"
+            >
+              #{{ tagFilter }}
+              <X :size="10" />
+            </button>
           </div>
           <button
             class="shrink-0 font-semibold text-[#D97757] underline underline-offset-2"
@@ -725,15 +833,26 @@ function resetFilters() {
           </div>
 
           <div class="divide-y divide-[#F4ECE1]">
-            <SwipeTransactionItem
+            <div
               v-for="tx in group.items"
               :key="tx.id"
-              :tx="tx"
-              :category="categoryMap.get(tx.categoryId)"
-              @edit="(t) => emit('edit-tx', t)"
-              @duplicate="duplicateTransaction"
-              @delete="(id) => deleteTransaction(id, true)"
-            />
+              @touchstart="onItemTouchStart(tx.id, $event)"
+              @touchmove="onItemTouchMove"
+              @touchend="onItemTouchEnd"
+              @touchcancel="onItemTouchEnd"
+            >
+              <SwipeTransactionItem
+                :tx="tx"
+                :category="categoryMap.get(tx.categoryId)"
+                :multi-select-mode="multiSelectMode"
+                :checked="checkedIds.includes(tx.id)"
+                @edit="(t) => emit('edit-tx', t)"
+                @duplicate="duplicateTransaction"
+                @delete="(id) => deleteTransaction(id, true)"
+                @tag-click="(t) => (tagFilter = t)"
+                @toggle-check="toggleCheck"
+              />
+            </div>
           </div>
         </div>
 
@@ -763,12 +882,49 @@ function resetFilters() {
         </div>
 
         <button
-          v-if="transactions.length === 0"
+          v-if="!transactions.length"
           class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#FCEEE8] text-[#D97757] text-xs font-semibold active:scale-95 transition"
           @click="seedDemoData"
         >
           <Sparkles :size="14" />
           载入示例账单体验一下
+        </button>
+      </div>
+
+      <!-- 批量操作条（多选模式下出现） -->
+      <div
+        v-if="multiSelectMode"
+        class="sticky bottom-0 z-40 flex items-center gap-1.5 px-3 py-2.5 rounded-2xl bg-[#FFFDF9] border border-[#E8D5C5] shadow-[0_-8px_24px_-12px_rgba(92,68,46,0.3)] safe-bottom"
+      >
+        <button
+          class="px-2.5 py-2 rounded-xl bg-[#F3ECE2] text-[11px] font-semibold text-[#6B5D52] active:scale-95 transition shrink-0"
+          @click="toggleSelectAllVisible"
+        >
+          全选本页
+        </button>
+        <button
+          :disabled="!checkedIds.length"
+          class="flex-1 py-2 rounded-xl bg-[#FCEEE8] text-[11px] font-semibold text-[#D97757] inline-flex items-center justify-center gap-1 active:scale-95 transition disabled:opacity-40"
+          @click="batchCatOpen = true"
+        >
+          <FolderPen :size="13" />
+          改分类
+        </button>
+        <button
+          :disabled="!checkedIds.length"
+          class="flex-1 py-2 rounded-xl bg-[#FCEEE8] text-[11px] font-semibold text-[#C7923E] inline-flex items-center justify-center gap-1 active:scale-95 transition disabled:opacity-40"
+          @click="batchTagOpen = true"
+        >
+          <Tag :size="13" />
+          打标签
+        </button>
+        <button
+          :disabled="!checkedIds.length"
+          class="px-2.5 py-2 rounded-xl bg-[#FDECEC] text-[11px] font-semibold text-[#D95D5D] inline-flex items-center gap-1 active:scale-95 transition disabled:opacity-40"
+          @click="handleBulkDelete"
+        >
+          <Trash2 :size="13" />
+          删除
         </button>
       </div>
     </template>
@@ -883,5 +1039,51 @@ function resetFilters() {
       "
       @close="rangePickerTarget = ''"
     />
+
+    <!-- 批量改分类弹窗 -->
+    <CategoryPickerModal
+      :open="batchCatOpen"
+      :categories="categories"
+      :model-value="''"
+      title="批量修改分类"
+      @select="handleBulkCategory"
+      @close="batchCatOpen = false"
+    />
+
+    <!-- 批量打标签弹层 -->
+    <Teleport to="body">
+      <div
+        v-if="batchTagOpen"
+        class="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-[#2E251F]/40 backdrop-blur-[2px] p-0 sm:p-4"
+        @click.self="batchTagOpen = false"
+      >
+        <div class="w-full max-w-[430px] bg-[#FAF7F2] rounded-t-[28px] sm:rounded-[28px] shadow-2xl overflow-hidden safe-bottom">
+          <div class="px-5 pt-5 pb-3 space-y-3">
+            <h3 class="text-sm font-bold text-[#3D352E]">为所选 {{ checkedIds.length }} 笔账单打标签</h3>
+            <input
+              v-model="batchTagInput"
+              maxlength="12"
+              placeholder="输入标签名（如：旅行 / 报销）"
+              class="w-full px-3 py-2.5 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757]"
+              @keyup.enter="handleBulkTag"
+            />
+          </div>
+          <div class="flex gap-2 px-5 pb-5">
+            <button
+              class="flex-1 py-2.5 rounded-2xl bg-[#F3ECE2] text-xs font-semibold text-[#6B5D52] active:scale-95 transition"
+              @click="batchTagOpen = false"
+            >
+              取消
+            </button>
+            <button
+              class="flex-1 py-2.5 rounded-2xl bg-[#D97757] text-white text-xs font-semibold active:scale-95 transition"
+              @click="handleBulkTag"
+            >
+              确认
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>

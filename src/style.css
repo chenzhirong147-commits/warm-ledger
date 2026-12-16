@@ -81,3 +81,184 @@ input[type='number']::-webkit-outer-spin-button {
 input[type='number'] {
   -moz-appearance: textfield;
 }
+
+/* ===== 暖夜手账深色主题 =====
+   通过覆盖 Tailwind 任意值工具类的颜色实现全局换肤，组件零改动。
+   非分层规则优先级高于 Tailwind utilities 层，且仅在 .theme-dark 下生效。 */
+.theme-dark {
+  --bg-cream: #1c1815;
+  --bg-card: #26211d;
+  --bg-soft: #2b2520;
+  --text-primary: #efe5d9;
+  --text-secondary: #96887b;
+  --border-warm: #3a332b;
+  color-scheme: dark;
+}
+
+/* 纸面与卡片底色 */
+.theme-dark .bg-\[\#FAF6F0\],
+.theme-dark .bg-\[\#FAF7F2\],
+.theme-dark .bg-\[\#F2ECE2\],
+.theme-dark .bg-\[\#F1E9DD\],
+.theme-dark .bg-\[\#EBE1D3\],
+.theme-dark .bg-\[\#E5D9C8\] {
+  background-color: #1c1815;
+}
+.theme-dark .from-\[\#F1E9DD\] { --tw-gradient-from: #2b2520; }
+.theme-dark .via-\[\#EBE1D3\] { --tw-gradient-via: #221d19; }
+.theme-dark .to-\[\#E5D9C8\] { --tw-gradient-to: #1c1815; }
+.theme-dark .bg-\[\#FFFDF9\],
+.theme-dark .bg-\[\#FFF8EB\] {
+  background-color: #26211d;
+}
+.theme-dark .bg-\[\#FAF5EE\],
+.theme-dark .bg-\[\#F5EFE6\],
+.theme-dark .bg-\[\#F7F1E8\],
+.theme-dark .bg-\[\#F7F1E8\]\/55 {
+  background-color: #2b2520;
+}
+.theme-dark .bg-\[\#F3ECE2\],
+.theme-dark .bg-\[\#EFE7DC\],
+.theme-dark .bg-\[\#F2EAE0\],
+.theme-dark .bg-\[\#EFE7DC\]\/75 {
+  background-color: #322b25;
+}
+.theme-dark .bg-\[\#FAF7F2\]\/60,
+.theme-dark .bg-\[\#FFFDF9\]\/85 {
+  background-color: #26211d;
+}
+
+/* 正文文字 */
+.theme-dark .text-\[\#3D352E\],
+.theme-dark .text-\[\#3B312B\],
+.theme-dark .text-\[\#3b312b\] {
+  color: #efe5d9;
+}
+.theme-dark .text-\[\#5B4F45\],
+.theme-dark .text-\[\#594D43\],
+.theme-dark .text-\[\#6B5D52\],
+.theme-dark .text-\[\#5B5045\] {
+  color: #cfc1b1;
+}
+.theme-dark .text-\[\#7A6C60\],
+.theme-dark .text-\[\#8C7E72\] {
+  color: #a3968a;
+}
+.theme-dark .text-\[\#9A8B7E\],
+.theme-dark .text-\[\#A09183\] {
+  color: #857769;
+}
+.theme-dark .text-\[\#B1A396\] {
+  color: #5d5348;
+}
+
+/* 边框 */
+.theme-dark .border-\[\#EDE4D8\],
+.theme-dark .border-\[\#EFE5D8\],
+.theme-dark .border-\[\#EFE6DA\],
+.theme-dark .border-\[\#E6DACB\],
+.theme-dark .border-\[\#EDE3D6\],
+.theme-dark .border-\[\#EAE0D3\],
+.theme-dark .border-\[\#E2D6C5\],
+.theme-dark .border-\[\#D7C9BA\],
+.theme-dark .border-\[\#D7C8B7\],
+.theme-dark .border-\[\#F2E9DD\],
+.theme-dark .border-\[\#F4ECE1\],
+.theme-dark .border-\[\#F0E6D9\],
+.theme-dark .border-\[\#E6D9CA\],
+.theme-dark .border-\[\#F3E6CC\],
+.theme-dark .border-\[\#F0DFC2\],
+.theme-dark .border-\[\#F2DFBA\] {
+  border-color: #3d352d;
+}
+.theme-dark .divide-\[\#F4ECE1\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #332c26;
+}
+.theme-dark .border-\[\#F4ECE1\] {
+  border-color: #332c26;
+}
+
+/* 语义底座 */
+.theme-dark .journal-paper {
+  background-color: #1c1815;
+  background-image: radial-gradient(rgba(210, 188, 166, 0.07) 1px, transparent 1px);
+}
+.theme-dark .journal-card {
+  background-color: #26211d;
+  border-color: rgba(80, 70, 58, 0.9);
+  box-shadow: 0 2px 6px -2px rgba(0, 0, 0, 0.25), 0 10px 24px -12px rgba(0, 0, 0, 0.35);
+}
+.theme-dark .journal-segment {
+  background-color: #322b25;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+/* 强调色浅底在深色下换成深暖底（保持前景强调色可读） */
+.theme-dark .bg-\[\#FCEEE8\] {
+  background-color: #3a2b22;
+}
+.theme-dark .bg-\[\#FDECEC\] {
+  background-color: #3a2323;
+}
+.theme-dark .bg-\[\#E9F5EE\] {
+  background-color: #22312a;
+}
+.theme-dark .bg-\[\#EEF5FA\],
+.theme-dark .bg-\[\#FFF6EA\],
+.theme-dark .bg-\[\#FFF3DC\] {
+  background-color: #322b25;
+}
+.theme-dark .text-\[\#D97757\],
+.theme-dark .text-\[\#C7923E\],
+.theme-dark .text-\[\#B97F24\] {
+  color: #e6946f;
+}
+.theme-dark .text-\[\#529471\] {
+  color: #74b493;
+}
+.theme-dark .text-\[\#D95D5D\] {
+  color: #e5756a;
+}
+.theme-dark .text-\[\#406080\] {
+  color: #8fb2d4;
+}
+.theme-dark .text-\[\#5B84B1\],
+.theme-dark .text-\[\#7C96B0\] {
+  color: #8fb2d4;
+}
+.theme-dark .text-\[\#9C6B25\],
+.theme-dark .text-\[\#B3884B\],
+.theme-dark .text-\[\#7A5B32\] {
+  color: #d0a75e;
+}
+.theme-dark .text-\[\#D4E4F2\] {
+  color: #3d352d;
+}
+
+/* 主题过渡动画 */
+.theme-dark,
+.theme-dark * {
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+/* 计算器/PIN 键盘等 scoped 样式在深色下的微调 */
+.theme-dark .calc-key {
+  background-color: #2b2520;
+  color: #efe5d9;
+  border-color: #3d352d;
+  box-shadow: 0 2px 0 #332c26;
+}
+.theme-dark .calc-key-fn {
+  background-color: #322b25;
+  color: #cfc1b1;
+  border-color: #3d352d;
+  box-shadow: 0 2px 0 #2b2520;
+}
+.theme-dark .pin-key {
+  background-color: #2b2520;
+  color: #efe5d9;
+  border-color: #3d352d;
+  box-shadow: 0 2px 0 #332c26;
+}
+.theme-dark .pin-key:active:not(:disabled) {
+  background-color: #322b25;
+}

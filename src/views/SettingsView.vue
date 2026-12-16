@@ -20,7 +20,10 @@ import {
   Lock,
   KeyRound,
   Fingerprint,
-  BellRing
+  BellRing,
+  Sun,
+  Moon,
+  MonitorSmartphone
 } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import CategoryPickerModal from '../components/CategoryPickerModal.vue'
@@ -35,6 +38,7 @@ import { parseBillFile } from '../utils/billImporter'
 import { formatMoney } from '../utils/format'
 import { isBiometricAvailable } from '../platform/biometric'
 import { isNativeApp } from '../platform/native'
+import { useTheme } from '../composables/useTheme'
 import {
   ensureNotificationPermission,
   getDailyReminderConfig,
@@ -84,6 +88,9 @@ function toggleBiometric() {
 
 // 每日记账提醒（仅原生 App 显示）
 const nativeEnv = isNativeApp()
+
+// 暖昼 / 暖夜主题
+const { themeMode, setThemeMode } = useTheme()
 const reminderEnabled = ref(false)
 const reminderHour = ref(21)
 const reminderMinute = ref(0)
@@ -1393,6 +1400,32 @@ useBackClose(confirmOpen, closeConfirm)
             </div>
           </button>
         </div>
+      </div>
+
+      <!-- 外观主题 -->
+      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+        <h2 class="text-sm font-bold text-[#3D352E]">外观主题</h2>
+        <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl journal-segment">
+          <button
+            v-for="opt in [
+              { val: 'system', label: '跟随系统' },
+              { val: 'light', label: '暖昼浅色' },
+              { val: 'dark', label: '暖夜深色' }
+            ]"
+            :key="opt.val"
+            class="py-2 rounded-xl text-xs font-semibold transition inline-flex items-center justify-center gap-1"
+            :class="themeMode === opt.val ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
+            @click="setThemeMode(opt.val)"
+          >
+            <Sun v-if="opt.val === 'light'" :size="13" />
+            <Moon v-else-if="opt.val === 'dark'" :size="13" />
+            <MonitorSmartphone v-else :size="13" />
+            {{ opt.label }}
+          </button>
+        </div>
+        <p class="text-[11px] text-[#9A8B7E]">
+          暖夜主题采用暖深棕底色，切换时同步适配系统状态栏。
+        </p>
       </div>
 
       <div class="journal-card rounded-[22px] p-4 space-y-2.5">
