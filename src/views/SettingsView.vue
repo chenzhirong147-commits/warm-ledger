@@ -2134,10 +2134,10 @@ useBackClose(confirmOpen, closeConfirm)
       class="hidden"
       @change="onBillFileSelected"
     />
+    <!-- 不限制 accept：Android 文件选择器按 MIME 过滤时，系统分享/下载保存的 .json 常被标成 text/plain 或 octet-stream 导致置灰不可选；导入时会校验 app 标识 -->
     <input
       ref="fileInputEl"
       type="file"
-      accept="application/json,.json"
       class="hidden"
       @change="onFileSelected"
     />
