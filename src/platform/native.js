@@ -1,7 +1,7 @@
 // 统一平台适配层：原生能力封装，Web 端调用一律安全 no-op
 import { Capacitor } from '@capacitor/core'
 import { App } from '@capacitor/app'
-import { StatusBar, Style } from '@capacitor/status-bar'
+import { StatusBar } from '@capacitor/status-bar'
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics'
 import { showToast } from '../composables/useLedger'
 import { usePrivacyLock } from '../composables/usePrivacyLock'
@@ -22,8 +22,7 @@ export async function initNativeShell(router) {
   shellInitialized = true
 
   try {
-    await StatusBar.setStyle({ style: Style.Light }) // Style.Light = 浅色背景配深色状态栏文字
-    await StatusBar.setBackgroundColor({ color: '#FAF6F0' })
+    // 仅固定铺满策略；状态栏深浅色统一由 useTheme() 单一事实源同步
     await StatusBar.setOverlaysWebView({ overlay: false })
   } catch {
     // 个别 ROM 不支持状态栏定制时静默降级

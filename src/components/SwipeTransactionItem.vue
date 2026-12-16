@@ -243,7 +243,7 @@ function handleDelete() {
           <button
             type="button"
             class="w-7 h-7 rounded-lg bg-[#FCEEE8] text-[#D97757] flex items-center justify-center hover:bg-[#F8DFD4] active:scale-95 transition"
-            title="再记一笔到今天"
+            title="再记一笔"
             @click="handleDuplicate"
           >
             <CopyPlus :size="14" />

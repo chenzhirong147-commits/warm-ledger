@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown, Plus, X, Camera } from 'lucide-vue-next'
+import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown, Plus, X, Camera, Hash, Wallet } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
@@ -15,6 +15,7 @@ const router = useRouter()
 const {
   initialized,
   transactions,
+  categoryMap,
   expenseCategories,
   incomeCategories,
   templates,
@@ -45,11 +46,15 @@ const datePickerOpen = ref(false)
 const isKeypadOpen = ref(false)
 const isNoteFocused = ref(false)
 const noteInputEl = ref(null)
+const tagInputEl = ref(null)
 const accountId = ref('')
 const receiptPath = ref('')
 const receiptUrl = ref('')
 const receiptBusy = ref(false)
 const receiptPreviewOpen = ref(false)
+// 渐进式展开：标签栏与账户栏默认收起，避免挤占分类网格视野
+const tagsExpanded = ref(false)
+const accountsExpanded = ref(false)
 // 编辑模式加载时的原始小票路径：保存前绝不删除，防止放弃编辑丢图
 const originalReceiptPath = ref('')
 // 本次会话新拍/新选但尚未保存的临时路径，离开页面时统一清理防孤儿文件
@@ -154,6 +159,19 @@ function removeTag(t) {
   formTags.value = formTags.value.filter((x) => x !== t)
 }
 
+function openTagInput() {
+  tagInputOpen.value = true
+  nextTick(() => tagInputEl.value?.focus())
+}
+
+function onTagInputBlur() {
+  if (tagInput.value.trim()) {
+    addTag(tagInput.value)
+  } else {
+    tagInputOpen.value = false
+  }
+}
+
 function dismissNoteKeyboard() {
   noteInputEl.value?.blur()
   isNoteFocused.value = false
@@ -187,6 +205,21 @@ const currentCategories = computed(() =>
 
 const noteSuggestions = computed(() => getFrequentNotes(categoryId.value, 6))
 
+const selectedCategory = computed(() => categoryMap.value.get(categoryId.value) || null)
+
+// 账户按钮上的简称：如 微信零钱 → 微信、支付宝余额 → 支付宝
+const selectedAccountShort = computed(() => {
+  const acc = accounts.value.find((a) => a.id === accountId.value)
+  if (!acc) return ''
+  const name = acc.name || ''
+  if (name.includes('微信')) return '微信'
+  if (name.includes('支付宝')) return '支付宝'
+  if (name.includes('现金')) return '现金'
+  if (name.includes('储蓄')) return '储蓄'
+  if (name.includes('信用')) return '信用'
+  return name.slice(0, 2)
+})
+
 // 新增模式：初始化表单，支持 ?date=YYYY-MM-DD 预置日期；计算器默认收起，点击分类项目后再打开
 function initNewForm() {
   type.value = 'expense'
@@ -204,6 +237,8 @@ function initNewForm() {
   expr.value = '0'
   isKeypadOpen.value = false
   isNoteFocused.value = false
+  tagsExpanded.value = false
+  accountsExpanded.value = false
 }
 
 // 编辑模式：把账单数据回填到表单，并直接展开计算器方便修改
@@ -219,6 +254,9 @@ function fillFromTx(tx) {
   refreshReceiptPreview()
   expr.value = String(Number(tx.amount))
   isKeypadOpen.value = true
+  // 编辑已有标签的账单时自动展开标签栏，方便直接增删
+  tagsExpanded.value = Array.isArray(tx.tags) && tx.tags.length > 0
+  accountsExpanded.value = false
 }
 
 let isDeleting = false
@@ -562,17 +600,24 @@ async function handleDelete() {
         <!-- 金额显示 + 日期备注栏 -->
         <div class="bg-[#FFFDF9] border-t border-[#EFE6DA] px-4 pt-3 pb-2.5">
           <div class="flex items-center justify-between mb-2.5 gap-2">
-            <div class="flex items-center gap-1.5 shrink-0">
+            <div class="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
-                class="w-6 h-6 rounded-full bg-[#F5EFE6] text-[#8C7E72] flex items-center justify-center active:scale-95 transition"
+                class="w-6 h-6 rounded-full bg-[#F5EFE6] text-[#8C7E72] flex items-center justify-center shrink-0 active:scale-95 transition"
                 aria-label="收起计算器"
                 @click="closeKeypad"
               >
                 <ChevronDown :size="15" />
               </button>
-              <span class="text-xs font-medium text-[#8C7E72]">
-                {{ type === 'expense' ? '支出金额' : '收入金额' }}
+              <CategoryIcon
+                v-if="selectedCategory"
+                :icon="selectedCategory.icon"
+                :color="selectedCategory.color"
+                :bg="selectedCategory.bg"
+                size="sm"
+              />
+              <span class="text-xs font-medium text-[#5B4F45] truncate">
+                {{ selectedCategory?.name || (type === 'expense' ? '支出金额' : '收入金额') }}
               </span>
             </div>
             <div
@@ -583,10 +628,10 @@ async function handleDelete() {
             </div>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5">
             <button
               type="button"
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs font-medium text-[#5B4F45] shrink-0 active:scale-95 transition"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs font-medium text-[#5B4F45] shrink-0 active:scale-95 transition"
               @click="datePickerOpen = true"
             >
               <Calendar :size="13" class="text-[#D97757]" />
@@ -598,13 +643,14 @@ async function handleDelete() {
               v-model="note"
               type="text"
               maxlength="40"
-              placeholder="写点备注（如：和朋友聚餐）..."
+              placeholder="写点备注..."
               class="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757]"
               @focus="isNoteFocused = true"
               @blur="isNoteFocused = false"
               @keyup.enter="dismissNoteKeyboard"
             />
 
+            <!-- 备注聚焦时优先显示收起；平时展示标签 / 小票 / 账户 3 个紧凑工具 -->
             <button
               v-if="isNoteFocused"
               type="button"
@@ -613,11 +659,75 @@ async function handleDelete() {
             >
               收起
             </button>
+            <template v-else>
+              <button
+                type="button"
+                class="relative w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 active:scale-95 transition"
+                :class="
+                  tagsExpanded || formTags.length
+                    ? 'bg-[#FCEEE8] border-[#E8B8A6] text-[#D97757]'
+                    : 'bg-[#FAF5EE] border-[#EDE3D6] text-[#7A6C60]'
+                "
+                title="标签"
+                @click="tagsExpanded = !tagsExpanded"
+              >
+                <Hash :size="14" />
+                <span
+                  v-if="formTags.length"
+                  class="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-[#D97757] text-white text-[9px] font-bold flex items-center justify-center num-font"
+                >
+                  {{ formTags.length }}
+                </span>
+              </button>
+
+              <div v-if="receiptUrl" class="relative shrink-0">
+                <img
+                  :src="receiptUrl"
+                  class="w-8 h-8 rounded-xl object-cover border border-[#E6DACB] active:scale-95 transition"
+                  alt="小票"
+                  @click="receiptPreviewOpen = true"
+                />
+                <button
+                  type="button"
+                  class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#D95D5D] text-white flex items-center justify-center"
+                  title="移除小票"
+                  @click.stop="removeReceipt"
+                >
+                  <X :size="9" />
+                </button>
+              </div>
+              <button
+                v-else
+                type="button"
+                class="w-8 h-8 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-[#7A6C60] flex items-center justify-center shrink-0 active:scale-95 transition"
+                title="添加小票"
+                :disabled="receiptBusy"
+                @click="addReceipt()"
+              >
+                <Camera :size="14" />
+              </button>
+
+              <button
+                v-if="accountsEnabled && accounts.length"
+                type="button"
+                class="h-8 px-2 rounded-xl border text-[11px] font-medium flex items-center gap-1 shrink-0 active:scale-95 transition"
+                :class="
+                  accountsExpanded || accountId
+                    ? 'bg-[#FCEEE8] border-[#E8B8A6] text-[#D97757]'
+                    : 'bg-[#FAF5EE] border-[#EDE3D6] text-[#7A6C60]'
+                "
+                :title="selectedAccountShort ? `账户：${selectedAccountShort}` : '选择账户'"
+                @click="accountsExpanded = !accountsExpanded"
+              >
+                <Wallet :size="13" />
+                <span v-if="selectedAccountShort">{{ selectedAccountShort }}</span>
+              </button>
+            </template>
           </div>
 
-          <!-- 常用备注一键联想 -->
+          <!-- 常用备注一键联想：仅输入备注时浮现，平时不占高度 -->
           <div
-            v-if="noteSuggestions.length"
+            v-if="isNoteFocused && noteSuggestions.length"
             class="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
           >
             <span class="text-[10px] text-[#A09183] shrink-0">常用备注</span>
@@ -631,14 +741,16 @@ async function handleDelete() {
                   ? 'bg-[#D97757] text-white'
                   : 'bg-[#F5EFE6] text-[#6B5D52] hover:bg-[#ECE2D5]'
               "
+              @mousedown.prevent
               @click="note = s"
             >
               {{ s }}
             </button>
           </div>
-          <!-- 标签胶囊栏：常用标签一键点选 + #自定义创建 -->
+
+          <!-- 标签胶囊栏：按需展开，编辑带标签账单时自动展开 -->
           <div
-            v-if="formTags.length || commonTags.length || tagInputOpen"
+            v-if="tagsExpanded"
             class="mt-2 flex items-center gap-1.5 flex-wrap"
           >
             <button
@@ -663,71 +775,43 @@ async function handleDelete() {
             </button>
             <input
               v-if="tagInputOpen"
+              ref="tagInputEl"
               v-model="tagInput"
               maxlength="12"
               placeholder="新标签"
               class="w-16 px-1.5 py-0.5 rounded-full bg-[#FFFDF9] border border-[#D97757] text-[11px] outline-none"
               @keyup.enter="addTag(tagInput)"
-              @blur="tagInputOpen = false"
+              @blur="onTagInputBlur"
             />
             <button
               v-else-if="formTags.length < 8"
               type="button"
               class="px-2 py-0.5 rounded-full text-[11px] border border-dashed border-[#C9B9A8] text-[#9A8B7E] active:scale-95 transition"
-              @click="tagInputOpen = true"
+              @click="openTagInput"
             >
               +自定义
             </button>
           </div>
 
-          <!-- 多账户选择（启用多账户后显示） + 小票照片 -->
-          <div class="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            <template v-if="accountsEnabled && accounts.length">
-              <button
-                v-for="a in accounts"
-                :key="a.id"
-                type="button"
-                class="shrink-0 px-2 py-0.5 rounded-full text-[11px] transition active:scale-95"
-                :class="
-                  accountId === a.id
-                    ? 'bg-[#3D352E] text-white font-medium'
-                    : 'bg-[#F5EFE6] text-[#6B5D52]'
-                "
-                @click="accountId = accountId === a.id ? '' : a.id"
-              >
-                {{ a.name }}
-              </button>
-            </template>
-
-            <!-- 小票照片 -->
-            <div class="ml-auto flex items-center gap-1 shrink-0">
-              <img
-                v-if="receiptUrl"
-                :src="receiptUrl"
-                class="w-8 h-8 rounded-lg object-cover border border-[#E6DACB]"
-                alt="小票"
-                @click="receiptPreviewOpen = true"
-              />
-              <button
-                v-if="receiptUrl"
-                type="button"
-                class="w-6 h-6 rounded-full bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center active:scale-95"
-                title="移除小票"
-                @click="removeReceipt"
-              >
-                <X :size="12" />
-              </button>
-              <button
-                v-else
-                type="button"
-                class="px-2 py-0.5 rounded-full text-[11px] bg-[#F5EFE6] text-[#6B5D52] inline-flex items-center gap-1 active:scale-95"
-                :disabled="receiptBusy"
-                @click="addReceipt()"
-              >
-                <Camera :size="12" />
-                {{ receiptBusy ? '保存中…' : '小票' }}
-              </button>
-            </div>
+          <!-- 账户选择胶囊：按需展开 -->
+          <div
+            v-if="accountsEnabled && accounts.length && accountsExpanded"
+            class="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+          >
+            <button
+              v-for="a in accounts"
+              :key="a.id"
+              type="button"
+              class="shrink-0 px-2 py-0.5 rounded-full text-[11px] transition active:scale-95"
+              :class="
+                accountId === a.id
+                  ? 'bg-[#3D352E] text-white font-medium'
+                  : 'bg-[#F5EFE6] text-[#6B5D52]'
+              "
+              @click="accountId = accountId === a.id ? '' : a.id"
+            >
+              {{ a.name }}
+            </button>
           </div>
         </div>
 
@@ -808,6 +892,23 @@ async function handleDelete() {
         >
           <X :size="18" />
         </button>
+        <div class="absolute bottom-8 inset-x-0 flex items-center justify-center gap-3">
+          <button
+            type="button"
+            class="px-4 py-2 rounded-full bg-white/20 text-white text-xs font-semibold active:scale-95 disabled:opacity-50"
+            :disabled="receiptBusy"
+            @click="addReceipt()"
+          >
+            {{ receiptBusy ? '保存中…' : '替换小票' }}
+          </button>
+          <button
+            type="button"
+            class="px-4 py-2 rounded-full bg-[#D95D5D] text-white text-xs font-semibold active:scale-95"
+            @click="removeReceipt"
+          >
+            移除小票
+          </button>
+        </div>
       </div>
     </Teleport>
   </div>

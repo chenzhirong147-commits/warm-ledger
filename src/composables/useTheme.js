@@ -42,6 +42,9 @@ export function useTheme() {
     watchEffect(() => {
       const dark = isDarkTheme.value
       document.documentElement.classList.toggle('theme-dark', dark)
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute('content', dark ? '#1C1815' : '#FAF6F0')
 
       // 原生 App：同步状态栏底色与图标文字色（深色底配浅色文字 = Style.Dark）
       if (isNativeApp()) {

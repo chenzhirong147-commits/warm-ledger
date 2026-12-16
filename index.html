@@ -13,6 +13,24 @@
     <link rel="apple-touch-icon" href="./pwa-192x192.png?v=3" />
     <link rel="apple-touch-icon" sizes="192x192" href="./pwa-192x192.png?v=3" />
     <title>暖账 · 温暖手账记账本</title>
+    <script>
+      // 首帧前同步挂载深色主题，避免冷启闪白与进入二级页才变黑
+      (function () {
+        try {
+          var mode = localStorage.getItem('warm_ledger_theme_v1')
+          var dark =
+            mode === 'dark' ||
+            ((mode === 'system' || !mode) &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches)
+          if (dark) {
+            document.documentElement.classList.add('theme-dark')
+            var meta = document.querySelector('meta[name="theme-color"]')
+            if (meta) meta.setAttribute('content', '#1C1815')
+          }
+        } catch (e) {}
+      })()
+    </script>
   </head>
   <body class="bg-[#F2ECE2] text-[#3D352E] antialiased selection:bg-[#F3D5C0]">
     <div id="app"></div>

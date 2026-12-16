@@ -311,6 +311,9 @@ input[type='number'] {
 .theme-dark .border-\[\#C9B9A8\] {
   border-color: #3d352d;
 }
+.theme-dark .border-\[\#FFFDF9\] {
+  border-color: #26211d;
+}
 
 /* 记账页：模板栏 / 金额栏 / 小票辅助区 */
 .theme-dark .bg-\[\#F3E9DC\]\/90 {
@@ -351,6 +354,17 @@ input[type='number'] {
 }
 .theme-dark .ring-\[\#DFD2C0\] {
   --tw-ring-color: #3d352d;
+}
+
+/* 首页搜索框平滑展开 */
+.search-slide-enter-active,
+.search-slide-leave-active {
+  transition: all 0.18s ease;
+}
+.search-slide-enter-from,
+.search-slide-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 /* 分类图标浅底柔化：按主色混入深暖底，保留色彩辨识度 */

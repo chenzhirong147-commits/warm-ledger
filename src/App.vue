@@ -1,26 +1,100 @@
 <script setup>
-import { onMounted } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { RouterView, useRouter } from 'vue-router'
+import { SplashScreen } from '@capacitor/splash-screen'
 import PrivacyLockModal from './components/PrivacyLockModal.vue'
 import AppUpdateModal from './components/AppUpdateModal.vue'
+import LaunchSplash from './components/LaunchSplash.vue'
 import { useLedger, triggerToastAction } from './composables/useLedger'
 import { usePrivacyLock } from './composables/usePrivacyLock'
 import { useAppUpdater } from './composables/useAppUpdater'
+import { useTheme } from './composables/useTheme'
 import { initNativeShell, isNativeApp } from './platform/native'
 import { bindNotificationTap } from './platform/notifications'
 
-const { init, toastMessage, toastAction } = useLedger()
+const { init, initialized, toastMessage, toastAction } = useLedger()
 const { isLocked, initLock } = usePrivacyLock()
 const { initUpdater } = useAppUpdater()
+// 顶层立即激活主题监听：冷启首帧即同步 .theme-dark 与原生状态栏
+useTheme()
 const router = useRouter()
 
-onMounted(() => {
+// 启动封面仅在进程冷启首次加载展示；WebView 热重载/页面切换不重复打扰
+const LAUNCH_SHOWN_KEY = 'warm_ledger_launch_shown_v1'
+function shouldShowLaunchSplash() {
+  try {
+    return !sessionStorage.getItem(LAUNCH_SHOWN_KEY)
+  } catch {
+    return true
+  }
+}
+const splashVisible = ref(shouldShowLaunchSplash())
+const splashLeaving = ref(false)
+const splashStartAt = Date.now()
+let nativeSplashHidden = false
+
+async function hideNativeSplash() {
+  if (nativeSplashHidden) return
+  nativeSplashHidden = true
+  try {
+    await SplashScreen.hide({ fadeOutDuration: 280 })
+  } catch {
+    // Web/PWA 无原生启动页时安全忽略
+  }
+}
+
+function waitForDataReady(timeoutMs = 2500) {
+  return new Promise((resolve) => {
+    if (initialized.value) {
+      resolve()
+      return
+    }
+    let done = false
+    let stop = null
+    let timer = null
+    const finish = () => {
+      if (done) return
+      done = true
+      stop?.()
+      if (timer) clearTimeout(timer)
+      resolve()
+    }
+    stop = watch(initialized, (v) => {
+      if (v) finish()
+    })
+    timer = setTimeout(finish, timeoutMs)
+  })
+}
+
+onMounted(async () => {
+  try {
+    sessionStorage.setItem(LAUNCH_SHOWN_KEY, '1')
+  } catch {
+    // ignore
+  }
+  // 原生启动页兜底：无论如何 2.5 秒后必隐藏，避免异常时永久卡住
+  setTimeout(hideNativeSplash, 2500)
+
   initNativeShell(router)
   bindNotificationTap(router)
   initLock()
-  init()
+  init().catch(() => {})
   // 确认 OTA 热更成功（confirmBundleReady）+ 延迟静默检查更新
   initUpdater()
+
+  if (!splashVisible.value) {
+    hideNativeSplash()
+    return
+  }
+  // 最短展示 750ms，待数据初始化就绪后平滑淡出
+  await waitForDataReady(2500)
+  const rest = 750 - (Date.now() - splashStartAt)
+  if (rest > 0) await new Promise((r) => setTimeout(r, rest))
+  await hideNativeSplash()
+  splashLeaving.value = true
+  setTimeout(() => {
+    splashVisible.value = false
+  }, 300)
 })
 
 // 原生 App 铺满全屏（无桌面预览圆角相框），并适配状态栏安全区
@@ -68,6 +142,9 @@ const shellStyle = isNativeApp()
 
     <!-- 双轨自动更新弹窗（OTA 热更新 / APK 整包更新） -->
     <AppUpdateModal />
+
+    <!-- 手账品牌启动封面 -->
+    <LaunchSplash v-if="splashVisible" :leaving="splashLeaving" />
   </div>
 </template>
 

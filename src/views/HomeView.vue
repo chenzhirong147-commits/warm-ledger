@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick, onActivated, onDeactivated } from 'vue'
 import {
   ChevronLeft,
   ChevronRight,
@@ -21,7 +21,9 @@ import {
   Trash2,
   Tag,
   FolderPen,
-  Wallet
+  Wallet,
+  Sun,
+  Moon
 } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
@@ -30,6 +32,7 @@ import CategoryPickerModal from '../components/CategoryPickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
 import { useBackClose } from '../composables/useBackClose'
 import { usePrivacyLock } from '../composables/usePrivacyLock'
+import { useTheme } from '../composables/useTheme'
 import {
   exportJsonBackup,
   shouldRemindBackup,
@@ -68,6 +71,14 @@ const {
 } = useLedger()
 
 const { enabled: lockEnabled, lockNow } = usePrivacyLock()
+const { isDarkTheme, setThemeMode } = useTheme()
+
+// 顶部一键深浅切换：深色显示太阳（切回暖昼），浅色显示月亮（切到暖夜）
+function toggleTheme() {
+  const next = isDarkTheme.value ? 'light' : 'dark'
+  setThemeMode(next)
+  showToast(next === 'dark' ? '已切换暖夜模式' : '已切换暖昼模式')
+}
 
 const viewMode = ref('list') // 'list' | 'calendar'
 const selectedMonth = ref(getCurrentMonthStr())
@@ -86,6 +97,27 @@ const checkedIds = ref([]) // 多选勾选的账单 id
 const filterType = ref('all') // 'all' | 'expense' | 'income'
 const filterCategoryId = ref('')
 const showFilters = ref(false)
+const searchOpen = ref(false)
+const searchInputEl = ref(null)
+const assetsExpanded = ref(false)
+
+function toggleSearch() {
+  searchOpen.value = !searchOpen.value
+  if (searchOpen.value) {
+    nextTick(() => searchInputEl.value?.focus())
+  }
+}
+
+// 除搜索关键词外的筛选是否生效（用于筛选按钮橙点提示）
+const hasFilterConditions = computed(() =>
+  Boolean(
+    filterType.value !== 'all' ||
+      filterCategoryId.value ||
+      selectedDay.value ||
+      rangeStart.value ||
+      rangeEnd.value
+  )
+)
 
 const monthTransactions = computed(() =>
   transactions.value.filter((tx) => tx.date.startsWith(selectedMonth.value))
@@ -187,8 +219,12 @@ const PAGE_SIZE = 50
 const visibleCount = ref(PAGE_SIZE)
 const backupBannerHidden = ref(false)
 
+// 提醒去叠罗汉：待入账卡片存在时自动延后防丢失备份提醒，首屏最多出现 1 个提醒区块
 const showBackupBanner = computed(
-  () => !backupBannerHidden.value && shouldRemindBackup(transactions.value.length)
+  () =>
+    !backupBannerHidden.value &&
+    shouldRemindBackup(transactions.value.length) &&
+    pendingRecurring.value.length === 0
 )
 
 async function handleQuickBackup() {
@@ -368,6 +404,7 @@ function resetFilters() {
   selectedDay.value = ''
   rangeStart.value = ''
   rangeEnd.value = ''
+  searchOpen.value = false
 }
 
 // 批量多选
@@ -398,8 +435,20 @@ function switchToCalendar() {
   if (!calendarActiveDay.value.startsWith(selectedMonth.value)) syncCalendarActiveDay(selectedMonth.value)
 }
 
+// KeepAlive 切走后不拦截其他 Tab 的系统返回键
+const isHomeActive = ref(true)
+onActivated(() => {
+  isHomeActive.value = true
+})
+onDeactivated(() => {
+  isHomeActive.value = false
+})
+
 // 系统返回键优先退出多选
-useBackClose(multiSelectMode, exitMultiSelect)
+useBackClose(
+  computed(() => isHomeActive.value && multiSelectMode.value),
+  exitMultiSelect
+)
 
 function toggleSelectAllVisible() {
   const ids = paginatedTransactions.value.map((t) => t.id)
@@ -521,6 +570,15 @@ function onItemTouchEnd() {
           >
             <Lock :size="13" />
           </button>
+          <button
+            type="button"
+            class="w-7 h-7 rounded-full bg-[#FFFDF9] border border-[#EDE4D8] text-[#D97757] flex items-center justify-center active:scale-95 transition shrink-0"
+            :title="isDarkTheme ? '切换暖昼模式' : '切换暖夜模式'"
+            @click="toggleTheme"
+          >
+            <Sun v-if="isDarkTheme" :size="13" />
+            <Moon v-else :size="13" />
+          </button>
           <div
             v-if="streakDays > 0"
             class="px-2.5 py-1 rounded-full bg-[#FCEEE8] text-[#D97757] text-[10px] font-semibold inline-flex items-center gap-1 num-font shrink-0 whitespace-nowrap"
@@ -605,24 +663,36 @@ function onItemTouchEnd() {
       </div>
     </div>
 
-    <!-- 资产总览卡片（启用多账户后显示） -->
-    <div
-      v-if="accountsEnabled && accounts.length"
-      class="journal-card rounded-[22px] p-4 space-y-2.5"
-    >
-      <div class="flex items-center justify-between">
-        <div class="flex items-center gap-1.5">
-          <Wallet :size="14" class="text-[#D97757]" />
-          <span class="text-xs font-semibold text-[#3D352E]">总资产</span>
+    <!-- 资产总览胶囊（启用多账户后显示，默认单行收起，点击展开各账户） -->
+    <div v-if="accountsEnabled && accounts.length" class="journal-card rounded-[22px] overflow-hidden">
+      <button
+        type="button"
+        class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 active:scale-[0.99] transition"
+        @click="assetsExpanded = !assetsExpanded"
+      >
+        <div class="flex items-center gap-1.5 min-w-0">
+          <Wallet :size="14" class="text-[#D97757] shrink-0" />
+          <span class="text-xs font-medium text-[#5B4F45] whitespace-nowrap">总资产</span>
+          <span
+            class="text-sm font-bold num-font truncate"
+            :class="totalAssets >= 0 ? 'text-[#3D352E]' : 'text-[#D95D5D]'"
+          >
+            {{ totalAssets >= 0 ? '¥' : '-¥' }}{{ formatMoney(Math.abs(totalAssets)) }}
+          </span>
         </div>
-        <span
-          class="text-base font-bold num-font"
-          :class="totalAssets >= 0 ? 'text-[#3D352E]' : 'text-[#D95D5D]'"
-        >
-          {{ totalAssets >= 0 ? '¥' : '-¥' }}{{ formatMoney(Math.abs(totalAssets)) }}
+        <span class="inline-flex items-center gap-0.5 text-[11px] text-[#9A8B7E] shrink-0 whitespace-nowrap">
+          {{ accounts.length }} 个账户
+          <ChevronDown
+            :size="13"
+            class="transition-transform"
+            :class="assetsExpanded ? 'rotate-180' : ''"
+          />
         </span>
-      </div>
-      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+      </button>
+      <div
+        v-if="assetsExpanded"
+        class="px-3.5 pb-3 flex items-center gap-2 overflow-x-auto no-scrollbar"
+      >
         <div
           v-for="a in accounts"
           :key="a.id"
@@ -738,11 +808,8 @@ function onItemTouchEnd() {
         </button>
       </div>
 
-      <!-- 右侧独立批量入口：常态显示「批量」，多选态显示已选笔数与「完成」 -->
-      <div
-        v-if="viewMode === 'list' && (multiSelectMode || filteredTransactions.length > 0)"
-        class="flex items-center gap-1.5 shrink-0"
-      >
+      <!-- 右侧紧凑工具入口：列表模式下搜索 / 筛选 / 批量；多选态显示已选笔数与「完成」 -->
+      <div v-if="viewMode === 'list'" class="flex items-center gap-1.5 shrink-0">
         <template v-if="multiSelectMode">
           <span class="text-[11px] font-semibold text-[#D97757] num-font whitespace-nowrap">
             已选 {{ checkedIds.length }} 笔
@@ -754,14 +821,47 @@ function onItemTouchEnd() {
             完成
           </button>
         </template>
-        <button
-          v-else
-          class="px-2.5 py-1 rounded-full bg-[#FFFDF9] border border-[#EDE4D8] text-[11px] font-semibold text-[#7A6C60] inline-flex items-center gap-1 active:scale-95 transition whitespace-nowrap"
-          @click="multiSelectMode = true"
-        >
-          <ListChecks :size="13" />
-          批量
-        </button>
+        <template v-else>
+          <button
+            type="button"
+            class="w-8 h-8 rounded-full border flex items-center justify-center active:scale-95 transition shrink-0"
+            :class="
+              searchOpen || searchKeyword
+                ? 'bg-[#FCEEE8] border-[#E8B8A6] text-[#D97757]'
+                : 'bg-[#FFFDF9] border-[#EDE4D8] text-[#7A6C60]'
+            "
+            title="搜索账单"
+            @click="toggleSearch"
+          >
+            <Search :size="14" />
+          </button>
+          <button
+            type="button"
+            class="relative w-8 h-8 rounded-full border flex items-center justify-center active:scale-95 transition shrink-0"
+            :class="
+              showFilters || hasFilterConditions
+                ? 'bg-[#FCEEE8] border-[#E8B8A6] text-[#D97757]'
+                : 'bg-[#FFFDF9] border-[#EDE4D8] text-[#7A6C60]'
+            "
+            title="筛选账单"
+            @click="showFilters = !showFilters"
+          >
+            <SlidersHorizontal :size="14" />
+            <span
+              v-if="hasFilterConditions"
+              class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-[#D97757] border border-[#FFFDF9]"
+            />
+          </button>
+          <button
+            v-if="filteredTransactions.length > 0"
+            type="button"
+            class="w-8 h-8 rounded-full border bg-[#FFFDF9] border-[#EDE4D8] text-[#7A6C60] flex items-center justify-center active:scale-95 transition shrink-0"
+            title="批量多选"
+            @click="multiSelectMode = true"
+          >
+            <ListChecks :size="14" />
+          </button>
+        </template>
       </div>
     </div>
 
@@ -769,10 +869,15 @@ function onItemTouchEnd() {
     <template v-if="viewMode === 'list'">
       <!-- 搜索与筛选 -->
       <div class="space-y-2">
-        <div class="flex items-center gap-2">
-          <div class="flex-1 flex items-center gap-2 px-3 py-2 rounded-2xl bg-[#FFFDF9] border border-[#EDE4D8]">
+        <!-- 搜索框默认收起，点击工具栏 🔍 后展开并自动聚焦 -->
+        <Transition name="search-slide">
+          <div
+            v-if="searchOpen || searchKeyword"
+            class="flex items-center gap-2 px-3 py-2 rounded-2xl bg-[#FFFDF9] border border-[#EDE4D8]"
+          >
             <Search :size="15" class="text-[#A09183] shrink-0" />
             <input
+              ref="searchInputEl"
               v-model="searchKeyword"
               type="text"
               :placeholder="searchScope === 'all' ? '搜索全部历史账单...' : '搜索本月备注或分类...'"
@@ -792,33 +897,7 @@ function onItemTouchEnd() {
               <X :size="14" />
             </button>
           </div>
-
-          <button
-            class="px-2.5 py-2 rounded-2xl border text-xs font-medium inline-flex items-center gap-1 transition shrink-0"
-            :class="
-              selectedDay
-                ? 'bg-[#FCEEE8] border-[#E8B8A6] text-[#D97757]'
-                : 'bg-[#FFFDF9] border-[#EDE4D8] text-[#7A6C60]'
-            "
-            @click="dayPickerOpen = true"
-          >
-            <Calendar :size="14" />
-            <span class="num-font">{{ selectedDay ? selectedDayShort : '日期' }}</span>
-          </button>
-
-          <button
-            class="px-2.5 py-2 rounded-2xl border text-xs font-medium inline-flex items-center gap-1 transition shrink-0"
-            :class="
-              showFilters || filterType !== 'all' || filterCategoryId || rangeStart || rangeEnd
-                ? 'bg-[#FCEEE8] border-[#E8B8A6] text-[#D97757]'
-                : 'bg-[#FFFDF9] border-[#EDE4D8] text-[#7A6C60]'
-            "
-            @click="showFilters = !showFilters"
-          >
-            <SlidersHorizontal :size="14" />
-            筛选
-          </button>
-        </div>
+        </Transition>
 
         <div v-if="showFilters" class="journal-card rounded-2xl p-3 space-y-2.5">
           <div class="flex items-center justify-between">
@@ -847,6 +926,27 @@ function onItemTouchEnd() {
               @click="resetFilters"
             >
               重置
+            </button>
+          </div>
+
+          <!-- 单日筛选（手账日历弹窗） -->
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              class="flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FAF5EE] border text-[11px] num-font transition"
+              :class="selectedDay ? 'border-[#E8B8A6] text-[#D97757] font-medium' : 'border-[#EDE3D6] text-[#9A8B7E]'"
+              @click="dayPickerOpen = true"
+            >
+              <Calendar :size="12" />
+              <span>{{ selectedDay ? selectedDayShort : '按单日筛选' }}</span>
+            </button>
+            <button
+              v-if="selectedDay"
+              type="button"
+              class="shrink-0 px-2 py-1.5 text-[11px] text-[#7A6C60]"
+              @click="selectedDay = ''"
+            >
+              清除
             </button>
           </div>
 

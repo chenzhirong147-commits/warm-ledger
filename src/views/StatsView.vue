@@ -710,19 +710,6 @@ const posterReport = computed(() => {
       </div>
     </div>
 
-    <!-- 生成手账总结海报入口 -->
-    <button
-      type="button"
-      class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-[#FCEEE8]/75 border border-[#EBC9B8] active:bg-[#F7DFD3] transition"
-      @click="posterOpen = true"
-    >
-      <div class="flex items-center gap-2">
-        <Sparkles :size="15" class="text-[#D97757]" />
-        <span class="text-xs font-semibold text-[#3D352E]">{{ periodLabel }} 手账总结海报</span>
-      </div>
-      <span class="text-[11px] font-semibold text-[#D97757]">生成分享 →</span>
-    </button>
-
     <!-- 自定义日期区间选择条 -->
     <div v-if="periodMode === 'custom'" class="journal-card rounded-2xl p-2.5 flex items-center gap-2">
       <button
@@ -786,20 +773,30 @@ const posterReport = computed(() => {
             </div>
           </div>
 
-          <div
-            v-if="comparisonMeta"
-            class="px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 num-font"
-            :class="
-              comparisonMeta.neutral
-                ? 'bg-[#F3ECE2] text-[#8C7E72]'
-                : (statMode === 'expense' ? comparisonMeta.isUp : !comparisonMeta.isUp)
-                  ? 'bg-[#FDECEC] text-[#D95D5D]'
-                  : 'bg-[#E9F5EE] text-[#529471]'
-            "
-          >
-            <TrendingUp v-if="comparisonMeta.isUp" :size="12" />
-            <TrendingDown v-else-if="!comparisonMeta.neutral" :size="12" />
-            <span>{{ comparisonMeta.label }} {{ comparisonMeta.text }}</span>
+          <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FCEEE8] border border-[#EBC9B8] text-[11px] font-semibold text-[#D97757] active:scale-95 transition whitespace-nowrap"
+              @click="posterOpen = true"
+            >
+              <Sparkles :size="12" />
+              海报
+            </button>
+            <div
+              v-if="comparisonMeta"
+              class="px-2.5 py-1 rounded-full text-[11px] font-semibold inline-flex items-center gap-1 num-font whitespace-nowrap"
+              :class="
+                comparisonMeta.neutral
+                  ? 'bg-[#F3ECE2] text-[#8C7E72]'
+                  : (statMode === 'expense' ? comparisonMeta.isUp : !comparisonMeta.isUp)
+                    ? 'bg-[#FDECEC] text-[#D95D5D]'
+                    : 'bg-[#E9F5EE] text-[#529471]'
+              "
+            >
+              <TrendingUp v-if="comparisonMeta.isUp" :size="12" />
+              <TrendingDown v-else-if="!comparisonMeta.neutral" :size="12" />
+              <span>{{ comparisonMeta.label }} {{ comparisonMeta.text }}</span>
+            </div>
           </div>
         </div>
 
@@ -945,12 +942,22 @@ const posterReport = computed(() => {
               {{ periodBalance >= 0 ? '+' : '-' }}¥{{ formatMoney(Math.abs(periodBalance)) }}
             </div>
           </div>
-          <div
-            v-if="savingsRate !== null"
-            class="px-3 py-1 rounded-full text-xs font-semibold num-font"
-            :class="savingsRate >= 0 ? 'bg-[#E9F5EE] text-[#529471]' : 'bg-[#FDECEC] text-[#D95D5D]'"
-          >
-            储蓄率 {{ savingsRate }}%
+          <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FCEEE8] border border-[#EBC9B8] text-[11px] font-semibold text-[#D97757] active:scale-95 transition whitespace-nowrap"
+              @click="posterOpen = true"
+            >
+              <Sparkles :size="12" />
+              海报
+            </button>
+            <div
+              v-if="savingsRate !== null"
+              class="px-3 py-1 rounded-full text-xs font-semibold num-font whitespace-nowrap"
+              :class="savingsRate >= 0 ? 'bg-[#E9F5EE] text-[#529471]' : 'bg-[#FDECEC] text-[#D95D5D]'"
+            >
+              储蓄率 {{ savingsRate }}%
+            </div>
           </div>
         </div>
 

@@ -344,16 +344,20 @@ async function saveTransaction(payload) {
   }
 
   async function duplicateTransaction(tx) {
+    // 再记保留原账单日期、标签与账户，方便同一天/同场景快速补记
+    const targetDate = tx.date || getTodayStr()
     await storage.addTransaction({
       type: tx.type,
       amount: Number(tx.amount),
       categoryId: tx.categoryId,
-      date: getTodayStr(),
+      date: targetDate,
       note: tx.note || '',
+      tags: Array.isArray(tx.tags) ? [...tx.tags] : [],
+      accountId: tx.accountId || '',
       createdAt: Date.now()
     })
     await reloadTransactions()
-    showToast('已再记一笔到今天')
+    showToast(`已再记一笔（${targetDate}）`)
   }
 
   function getFrequentNotes(categoryId, limit = 6) {

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onDeactivated, onBeforeUnmount, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue'
 import {
   Plus,
   GripVertical,
@@ -26,7 +26,9 @@ import {
   MonitorSmartphone,
   Wallet,
   Cloud,
-  RefreshCw
+  RefreshCw,
+  ArrowLeft,
+  ChevronRight
 } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import CategoryPickerModal from '../components/CategoryPickerModal.vue'
@@ -111,6 +113,7 @@ const nativeEnv = isNativeApp()
 // ===== 应用自动更新 =====
 const {
   checking: updateChecking,
+  updateInfo,
   currentVersionInfo,
   checkForUpdate,
   resetBuiltInBundle,
@@ -355,7 +358,48 @@ function openLockDisable() {
   lockModalOpen.value = true
 }
 
-const activeSection = ref('categories') // 'categories' | 'automation' | 'data'
+const settingsRootEl = ref(null)
+const isSettingsActive = ref(true)
+// 'menu' | 'categories' | 'automation' | 'accounts' | 'backup' | 'webdav' | 'privacy' | 'reminder' | 'updater' | 'cleanup'
+const activePage = ref('menu')
+
+const SUBPAGE_TITLES = {
+  categories: '分类管理',
+  automation: '模板与周期账单',
+  accounts: '多账户与资产',
+  backup: '本地备份与导出',
+  webdav: 'WebDAV 加密云同步',
+  privacy: '本地隐私锁',
+  reminder: '每日记账提醒',
+  updater: '应用更新',
+  cleanup: '体验与清理'
+}
+
+function openPage(page) {
+  activePage.value = page
+  nextTick(() => settingsRootEl.value?.closest('main')?.scrollTo({ top: 0 }))
+}
+
+function goMenu() {
+  activePage.value = 'menu'
+  clearDragState()
+  nextTick(() => settingsRootEl.value?.closest('main')?.scrollTo({ top: 0 }))
+}
+
+onActivated(() => {
+  isSettingsActive.value = true
+})
+
+onDeactivated(() => {
+  isSettingsActive.value = false
+  clearDragState()
+})
+
+// 原生 App：系统返回键在二级页优先返回「我的」菜单，且切走 Tab 后不拦截
+useBackClose(
+  computed(() => isSettingsActive.value && activePage.value !== 'menu'),
+  goMenu
+)
 
 // 分类管理状态
 const catTab = ref('expense')
@@ -518,9 +562,8 @@ function clearDragState() {
   dragState.value = null
 }
 
-onDeactivated(clearDragState)
-onBeforeUnmount(clearDragState)
 onBeforeUnmount(() => {
+  clearDragState()
   if (reminderApplyTimer) clearTimeout(reminderApplyTimer)
 })
 
@@ -796,85 +839,299 @@ useBackClose(confirmOpen, closeConfirm)
 </script>
 
 <template>
-  <div class="px-4 pt-4 pb-6 space-y-4">
-    <!-- 顶部个人信息/概览 -->
-    <div class="journal-card rounded-[24px] p-4 space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <div>
-          <h1 class="text-lg font-bold text-[#3D352E]">手账设置</h1>
-          <p class="text-xs text-[#9A8B7E] mt-0.5 num-font">
-            本地已记录 {{ transactions.length }} 笔账单 · {{ categories.length }} 个分类
-          </p>
-        </div>
-        <div class="px-2.5 py-1 rounded-full bg-[#E9F5EE] text-[#529471] text-[11px] font-medium shrink-0">
-          {{ nativeEnv ? 'SQLite 离线' : 'IndexedDB 离线' }}
-        </div>
-      </div>
-
-      <!-- 隐私锁快捷直达入口（进入“我的”立即可见） -->
-      <div class="flex items-center justify-between px-3 py-2.5 rounded-2xl bg-[#FAF5EE] border border-[#EFE5D8]">
-        <div class="flex items-center gap-2">
-          <Lock :size="15" :class="lockEnabled ? 'text-[#529471]' : 'text-[#D97757]'" />
-          <span class="text-xs font-semibold text-[#3D352E]">
-            {{ lockEnabled ? '本地隐私锁已开启' : '本地 4 位 PIN 隐私锁' }}
-          </span>
-        </div>
-        <div class="flex items-center gap-1.5">
-          <button
-            v-if="!lockEnabled"
-            class="px-3 py-1 rounded-full bg-[#D97757] text-white text-[11px] font-semibold active:scale-95 transition"
-            @click="openLockSetup"
-          >
-            立即开启
-          </button>
-          <template v-else>
+  <div ref="settingsRootEl" class="px-4 pt-4 pb-6 space-y-4">
+    <!-- ============ 菜单首页：一屏清爽分组导航 + 行内主题切换 ============ -->
+    <template v-if="activePage === 'menu'">
+      <!-- 顶部概览名片 + 外观主题行内直切 -->
+      <div class="journal-card rounded-[24px] p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <h1 class="text-lg font-bold text-[#3D352E]">我的手账</h1>
+            <p class="text-xs text-[#9A8B7E] mt-0.5 num-font">
+              本地已记录 {{ transactions.length }} 笔账单 · {{ categories.length }} 个分类
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
             <button
-              class="px-2.5 py-1 rounded-full bg-[#FCEEE8] text-[#D97757] text-[11px] font-semibold active:scale-95"
+              v-if="lockEnabled"
+              type="button"
+              class="w-7 h-7 rounded-full bg-[#FCEEE8] text-[#D97757] flex items-center justify-center active:scale-95 transition"
+              title="立即锁屏"
+              aria-label="立即锁屏"
               @click="lockNow"
             >
-              立即锁屏
+              <Lock :size="13" />
             </button>
-            <button
-              class="px-2.5 py-1 rounded-full bg-[#EFE7DC] text-[#6B5D52] text-[11px] font-semibold active:scale-95"
-              @click="activeSection = 'data'"
-            >
-              管理
-            </button>
-          </template>
+            <div class="px-2.5 py-1 rounded-full bg-[#E9F5EE] text-[#529471] text-[11px] font-medium">
+              {{ nativeEnv ? 'SQLite 离线' : 'IndexedDB 离线' }}
+            </div>
+          </div>
+        </div>
+
+        <!-- 外观主题行内 3 态直切 -->
+        <div class="grid grid-cols-3 gap-1 p-1 rounded-2xl journal-segment">
+          <button
+            v-for="opt in [
+              { val: 'system', label: '跟随系统' },
+              { val: 'light', label: '暖昼' },
+              { val: 'dark', label: '暖夜' }
+            ]"
+            :key="opt.val"
+            type="button"
+            class="py-1.5 rounded-xl text-xs font-semibold transition inline-flex items-center justify-center gap-1"
+            :class="themeMode === opt.val ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
+            @click="setThemeMode(opt.val)"
+          >
+            <Sun v-if="opt.val === 'light'" :size="13" />
+            <Moon v-else-if="opt.val === 'dark'" :size="13" />
+            <MonitorSmartphone v-else :size="13" />
+            {{ opt.label }}
+          </button>
         </div>
       </div>
-    </div>
 
-    <!-- 分段导航 -->
-    <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl journal-segment">
-      <button
-        class="py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition"
-        :class="activeSection === 'categories' ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
-        @click="activeSection = 'categories'"
-      >
-        <Tag :size="13" />
-        分类管理
-      </button>
-      <button
-        class="py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition"
-        :class="activeSection === 'automation' ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
-        @click="activeSection = 'automation'"
-      >
-        <Zap :size="13" />
-        模板与周期
-      </button>
-      <button
-        class="py-2 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition"
-        :class="activeSection === 'data' ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
-        @click="activeSection = 'data'"
-      >
-        <Database :size="13" />
-        安全与数据
-      </button>
-    </div>
+      <!-- 分组 1：记账习惯 -->
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-semibold text-[#9A8B7E] px-1">记账习惯</div>
+        <div class="journal-card rounded-[22px] divide-y divide-[#F4ECE1] overflow-hidden">
+          <button
+            type="button"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left active:opacity-75 transition"
+            @click="openPage('categories')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#FCEEE8] text-[#D97757] flex items-center justify-center shrink-0">
+                <Tag :size="15" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">分类管理</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-[11px] text-[#9A8B7E] num-font">{{ categories.length }} 个分类</span>
+              <ChevronRight :size="15" class="text-[#B1A396]" />
+            </div>
+          </button>
 
-    <!-- 1. 自定义分类管理 -->
-    <div v-if="activeSection === 'categories'" class="space-y-3">
+          <button
+            type="button"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left active:opacity-75 transition"
+            @click="openPage('automation')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#FFF6EA] text-[#C7923E] flex items-center justify-center shrink-0">
+                <Zap :size="15" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">模板与周期账单</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-[11px] text-[#9A8B7E] num-font">
+                {{ templates.length }} 模板 · {{ recurringRules.length }} 周期
+              </span>
+              <ChevronRight :size="15" class="text-[#B1A396]" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left active:opacity-75 transition"
+            @click="openPage('accounts')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#EEF5FA] text-[#5B84B1] flex items-center justify-center shrink-0">
+                <Wallet :size="15" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">多账户与资产</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span
+                class="text-[11px] num-font"
+                :class="accountsEnabled ? 'text-[#529471] font-medium' : 'text-[#9A8B7E]'"
+              >
+                {{ accountsEnabled ? `${accounts.length} 个账户` : '未开启' }}
+              </span>
+              <ChevronRight :size="15" class="text-[#B1A396]" />
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- 分组 2：数据与同步 -->
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-semibold text-[#9A8B7E] px-1">数据与同步</div>
+        <div class="journal-card rounded-[22px] divide-y divide-[#F4ECE1] overflow-hidden">
+          <button
+            type="button"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left active:opacity-75 transition"
+            @click="triggerBillImport"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#FCEEE8] text-[#D97757] flex items-center justify-center shrink-0">
+                <FileUp :size="15" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">导入外部账单</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-[11px] text-[#9A8B7E]">微信 / 支付宝 / CSV</span>
+              <ChevronRight :size="15" class="text-[#B1A396]" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left active:opacity-75 transition"
+            @click="openPage('backup')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#E9F5EE] text-[#529471] flex items-center justify-center shrink-0">
+                <Download :size="15" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">本地备份与导出</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-[11px] text-[#9A8B7E] num-font">{{ lastBackupLabel }}</span>
+              <ChevronRight :size="15" class="text-[#B1A396]" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left active:opacity-75 transition"
+            @click="openPage('webdav')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#EEF5FA] text-[#5B84B1] flex items-center justify-center shrink-0">
+                <Cloud :size="15" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">WebDAV 加密云同步</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span
+                class="text-[11px]"
+                :class="davCfg.url ? 'text-[#529471] font-medium' : 'text-[#9A8B7E]'"
+              >
+                {{ davCfg.url ? '已配置' : '未配置' }}
+              </span>
+              <ChevronRight :size="15" class="text-[#B1A396]" />
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- 分组 3：安全与提醒 -->
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-semibold text-[#9A8B7E] px-1">安全与提醒</div>
+        <div class="journal-card rounded-[22px] divide-y divide-[#F4ECE1] overflow-hidden">
+          <button
+            type="button"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left active:opacity-75 transition"
+            @click="openPage('privacy')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#FCEEE8] text-[#D97757] flex items-center justify-center shrink-0">
+                <Lock :size="15" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">本地隐私锁</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span
+                class="text-[11px]"
+                :class="lockEnabled ? 'text-[#529471] font-medium' : 'text-[#9A8B7E]'"
+              >
+                {{ lockEnabled ? '已开启' : '未开启' }}
+              </span>
+              <ChevronRight :size="15" class="text-[#B1A396]" />
+            </div>
+          </button>
+
+          <button
+            v-if="nativeEnv"
+            type="button"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left active:opacity-75 transition"
+            @click="openPage('reminder')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#FFF6EA] text-[#C7923E] flex items-center justify-center shrink-0">
+                <BellRing :size="15" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">每日记账提醒</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span
+                class="text-[11px] num-font"
+                :class="reminderEnabled ? 'text-[#529471] font-medium' : 'text-[#9A8B7E]'"
+              >
+                {{ reminderEnabled ? `每天 ${reminderTimeLabel}` : '已关闭' }}
+              </span>
+              <ChevronRight :size="15" class="text-[#B1A396]" />
+            </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- 分组 4：应用与关于 -->
+      <div class="space-y-1.5">
+        <div class="text-[11px] font-semibold text-[#9A8B7E] px-1">应用与关于</div>
+        <div class="journal-card rounded-[22px] divide-y divide-[#F4ECE1] overflow-hidden">
+          <button
+            v-if="nativeEnv"
+            type="button"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left active:opacity-75 transition"
+            @click="openPage('updater')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#FCEEE8] text-[#D97757] flex items-center justify-center shrink-0">
+                <RefreshCw :size="15" :class="updateChecking ? 'animate-spin' : ''" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">检查应用更新</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span v-if="updateInfo" class="w-2 h-2 rounded-full bg-[#D97757]" />
+              <span
+                class="text-[11px] num-font"
+                :class="updateInfo ? 'text-[#D97757] font-semibold' : 'text-[#9A8B7E]'"
+              >
+                {{ updateInfo ? `有新版本 ${updateInfo.version}` : isOtaActive ? currentVersionInfo.activeWebVersion : currentVersionInfo.webVersion }}
+              </span>
+              <ChevronRight :size="15" class="text-[#B1A396]" />
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left active:opacity-75 transition"
+            @click="openPage('cleanup')"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#F3ECE2] text-[#7A6C60] flex items-center justify-center shrink-0">
+                <Database :size="15" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">体验与清理</span>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="text-[11px] text-[#9A8B7E]">示例数据 / 清空</span>
+              <ChevronRight :size="15" class="text-[#B1A396]" />
+            </div>
+          </button>
+        </div>
+      </div>
+    </template>
+
+    <!-- ============ 二级子页（统一顶栏返回 + 单页聚焦） ============ -->
+    <template v-else>
+      <div class="flex items-center justify-between gap-2 pb-1">
+        <button
+          type="button"
+          class="w-8 h-8 rounded-full bg-[#FFFDF9] border border-[#EDE4D8] text-[#6B5D52] flex items-center justify-center active:scale-95 transition shrink-0"
+          aria-label="返回设置菜单"
+          @click="goMenu"
+        >
+          <ArrowLeft :size="17" />
+        </button>
+        <h1 class="text-base font-bold text-[#3D352E] truncate">{{ SUBPAGE_TITLES[activePage] }}</h1>
+        <div class="w-8 shrink-0" />
+      </div>
+
+      <!-- 1. 自定义分类管理 -->
+      <div v-if="activePage === 'categories'" class="space-y-3">
       <div class="flex items-center justify-between">
         <div class="inline-flex p-1 rounded-full journal-segment">
           <button
@@ -1019,7 +1276,7 @@ useBackClose(confirmOpen, closeConfirm)
     </div>
 
     <!-- 2. 快捷模板与周期账单 -->
-    <div v-else-if="activeSection === 'automation'" class="space-y-4">
+    <div v-else-if="activePage === 'automation'" class="space-y-4">
       <!-- 周期账单提醒 -->
       <div class="journal-card rounded-[22px] p-4 space-y-3">
         <div class="flex items-center justify-between">
@@ -1287,10 +1544,8 @@ useBackClose(confirmOpen, closeConfirm)
       </div>
     </div>
 
-    <!-- 3. 数据备份与隐私安全 -->
-    <div v-else class="space-y-3">
-      <!-- 本地隐私锁卡片 -->
-      <div class="journal-card rounded-[22px] p-4 space-y-3">
+    <!-- 3. 本地隐私锁 -->
+    <div v-else-if="activePage === 'privacy'" class="journal-card rounded-[22px] p-4 space-y-3">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-1.5">
             <Lock :size="15" class="text-[#D97757]" />
@@ -1392,8 +1647,8 @@ useBackClose(confirmOpen, closeConfirm)
         </div>
       </div>
 
-      <!-- 每日记账提醒（仅原生 App 显示，Web 端无系统通知能力） -->
-      <div v-if="nativeEnv" class="journal-card rounded-[22px] p-4 space-y-2.5">
+      <!-- 每日记账提醒（仅原生 App 显示） -->
+      <div v-else-if="activePage === 'reminder'" class="journal-card rounded-[22px] p-4 space-y-2.5">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-1.5">
             <BellRing :size="15" class="text-[#C7923E]" />
@@ -1473,112 +1728,100 @@ useBackClose(confirmOpen, closeConfirm)
         </div>
       </div>
 
-      <!-- 微信 / 支付宝 / 通用账单本地导入卡片 -->
-      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-bold text-[#3D352E]">外部账单本地导入</h2>
-          <span class="px-2 py-0.5 rounded-full bg-[#FCEEE8] text-[#D97757] text-[10px] font-semibold">
-            零上传 · 自动去重
-          </span>
-        </div>
-        <p class="text-xs text-[#8C7E72] leading-relaxed">
-          支持直接导入 <b>微信支付（CSV/XLSX）</b>、<b>支付宝（CSV，自动兼容 GBK 编码）</b> 及 <b>通用/暖账 CSV</b> 账单，导入前可预览、微调分类并自动跳过重复账单。
-        </p>
-
-        <button
-          class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FCEEE8]/75 border border-[#EBC9B8] active:bg-[#F7DFD3] transition"
-          @click="triggerBillImport"
-        >
-          <div class="flex items-center gap-2.5">
-            <FileUp :size="18" class="text-[#D97757]" />
-            <div class="text-left">
-              <div class="text-xs font-bold text-[#3D352E]">导入微信 / 支付宝 / CSV 账单</div>
-              <div class="text-[11px] text-[#8C7E72]">支持 .csv / .xlsx / .xls 文件，100% 手机本地解析</div>
-            </div>
+      <!-- 防丢失备份与导出（含外部账单快速入口） -->
+      <div v-else-if="activePage === 'backup'" class="space-y-3">
+        <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-[#3D352E]">外部账单本地导入</h2>
+            <span class="px-2 py-0.5 rounded-full bg-[#FCEEE8] text-[#D97757] text-[10px] font-semibold">
+              零上传 · 自动去重
+            </span>
           </div>
-        </button>
-        <input
-          ref="billFileInputEl"
-          type="file"
-          accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-          class="hidden"
-          @change="onBillFileSelected"
-        />
-      </div>
+          <p class="text-xs text-[#8C7E72] leading-relaxed">
+            支持直接导入 <b>微信支付（CSV/XLSX）</b>、<b>支付宝（CSV，自动兼容 GBK 编码）</b> 及 <b>通用/暖账 CSV</b> 账单，导入前可预览、微调分类并自动跳过重复账单。
+          </p>
 
-      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
-        <div class="flex items-center justify-between">
-          <h2 class="text-sm font-bold text-[#3D352E]">防丢失备份与导出</h2>
-          <span class="text-[11px] text-[#9A8B7E] num-font">{{ lastBackupLabel }}</span>
+          <button
+            class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FCEEE8]/75 border border-[#EBC9B8] active:bg-[#F7DFD3] transition"
+            @click="triggerBillImport"
+          >
+            <div class="flex items-center gap-2.5">
+              <FileUp :size="18" class="text-[#D97757]" />
+              <div class="text-left">
+                <div class="text-xs font-bold text-[#3D352E]">导入微信 / 支付宝 / CSV 账单</div>
+                <div class="text-[11px] text-[#8C7E72]">支持 .csv / .xlsx / .xls 文件，100% 手机本地解析</div>
+              </div>
+            </div>
+          </button>
         </div>
-        <p class="text-xs text-[#8C7E72] leading-relaxed">
-          所有记账数据均保存在{{ nativeEnv ? '本地 SQLite 数据库' : '当前设备的浏览器 IndexedDB' }}中，不上传任何服务器。支持跨设备合并导入或全量恢复。
-        </p>
 
-        <div class="space-y-2 pt-1">
-          <button
-            class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
-            @click="handleExportJson"
-          >
-            <div class="flex items-center gap-2.5">
-              <Download :size="17" class="text-[#D97757]" />
-              <div class="text-left">
-                <div class="text-xs font-semibold text-[#3D352E]">导出完整 JSON 备份</div>
-                <div class="text-[11px] text-[#9A8B7E]">包含账单、自定义分类、预算、模板与周期规则</div>
-              </div>
-            </div>
-          </button>
+        <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-[#3D352E]">防丢失备份与导出</h2>
+            <span class="text-[11px] text-[#9A8B7E] num-font">{{ lastBackupLabel }}</span>
+          </div>
+          <p class="text-xs text-[#8C7E72] leading-relaxed">
+            所有记账数据均保存在{{ nativeEnv ? '本地 SQLite 数据库' : '当前设备的浏览器 IndexedDB' }}中，不上传任何服务器。支持跨设备合并导入或全量恢复。
+          </p>
 
-          <button
-            class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
-            @click="triggerImport('merge')"
-          >
-            <div class="flex items-center gap-2.5">
-              <Upload :size="17" class="text-[#5B84B1]" />
-              <div class="text-left">
-                <div class="text-xs font-semibold text-[#3D352E]">合并导入 JSON 备份（推荐）</div>
-                <div class="text-[11px] text-[#9A8B7E]">保留现有账单，自动去重补入新数据，适合多设备合并</div>
+          <div class="space-y-2 pt-1">
+            <button
+              class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
+              @click="handleExportJson"
+            >
+              <div class="flex items-center gap-2.5">
+                <Download :size="17" class="text-[#D97757]" />
+                <div class="text-left">
+                  <div class="text-xs font-semibold text-[#3D352E]">导出完整 JSON 备份</div>
+                  <div class="text-[11px] text-[#9A8B7E]">包含账单、自定义分类、预算、模板与周期规则</div>
+                </div>
               </div>
-            </div>
-          </button>
+            </button>
 
-          <button
-            class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
-            @click="triggerImport('overwrite')"
-          >
-            <div class="flex items-center gap-2.5">
-              <Upload :size="17" class="text-[#C7923E]" />
-              <div class="text-left">
-                <div class="text-xs font-semibold text-[#3D352E]">全量覆盖恢复 JSON 备份</div>
-                <div class="text-[11px] text-[#9A8B7E]">清空本机当前数据并完整还原为备份快照</div>
+            <button
+              class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
+              @click="triggerImport('merge')"
+            >
+              <div class="flex items-center gap-2.5">
+                <Upload :size="17" class="text-[#5B84B1]" />
+                <div class="text-left">
+                  <div class="text-xs font-semibold text-[#3D352E]">合并导入 JSON 备份（推荐）</div>
+                  <div class="text-[11px] text-[#9A8B7E]">保留现有账单，自动去重补入新数据，适合多设备合并</div>
+                </div>
               </div>
-            </div>
-          </button>
-          <input
-            ref="fileInputEl"
-            type="file"
-            accept="application/json,.json"
-            class="hidden"
-            @change="onFileSelected"
-          />
+            </button>
 
-          <button
-            class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
-            @click="handleExportCsv"
-          >
-            <div class="flex items-center gap-2.5">
-              <FileSpreadsheet :size="17" class="text-[#529471]" />
-              <div class="text-left">
-                <div class="text-xs font-semibold text-[#3D352E]">导出 CSV 账单明细</div>
-                <div class="text-[11px] text-[#9A8B7E]">UTF-8 编码，Excel / WPS 直接打开不乱码</div>
+            <button
+              class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
+              @click="triggerImport('overwrite')"
+            >
+              <div class="flex items-center gap-2.5">
+                <Upload :size="17" class="text-[#C7923E]" />
+                <div class="text-left">
+                  <div class="text-xs font-semibold text-[#3D352E]">全量覆盖恢复 JSON 备份</div>
+                  <div class="text-[11px] text-[#9A8B7E]">清空本机当前数据并完整还原为备份快照</div>
+                </div>
               </div>
-            </div>
-          </button>
+            </button>
+
+            <button
+              class="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl bg-[#FAF5EE] active:bg-[#F1E8DC] transition"
+              @click="handleExportCsv"
+            >
+              <div class="flex items-center gap-2.5">
+                <FileSpreadsheet :size="17" class="text-[#529471]" />
+                <div class="text-left">
+                  <div class="text-xs font-semibold text-[#3D352E]">导出 CSV 账单明细</div>
+                  <div class="text-[11px] text-[#9A8B7E]">UTF-8 编码，Excel / WPS 直接打开不乱码</div>
+                </div>
+              </div>
+            </button>
+          </div>
         </div>
       </div>
 
       <!-- WebDAV 端到端加密云备份（支持坚果云） -->
-      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+      <div v-else-if="activePage === 'webdav'" class="journal-card rounded-[22px] p-4 space-y-2.5">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-1.5">
             <Cloud :size="15" class="text-[#5B84B1]" />
@@ -1651,7 +1894,7 @@ useBackClose(confirmOpen, closeConfirm)
       </div>
 
       <!-- 多账户与资产（可选开关，默认关闭保持极简单账本） -->
-      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+      <div v-else-if="activePage === 'accounts'" class="journal-card rounded-[22px] p-4 space-y-2.5">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-1.5">
             <Wallet :size="15" class="text-[#D97757]" />
@@ -1742,7 +1985,7 @@ useBackClose(confirmOpen, closeConfirm)
       </div>
 
       <!-- 应用自动更新 -->
-      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+      <div v-else-if="activePage === 'updater'" class="journal-card rounded-[22px] p-4 space-y-2.5">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-1.5">
             <RefreshCw :size="15" class="text-[#D97757]" :class="updateChecking ? 'animate-spin' : ''" />
@@ -1864,33 +2107,7 @@ useBackClose(confirmOpen, closeConfirm)
         </div>
       </div>
 
-      <!-- 外观主题 -->
-      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
-        <h2 class="text-sm font-bold text-[#3D352E]">外观主题</h2>
-        <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl journal-segment">
-          <button
-            v-for="opt in [
-              { val: 'system', label: '跟随系统' },
-              { val: 'light', label: '暖昼浅色' },
-              { val: 'dark', label: '暖夜深色' }
-            ]"
-            :key="opt.val"
-            class="py-2 rounded-xl text-xs font-semibold transition inline-flex items-center justify-center gap-1"
-            :class="themeMode === opt.val ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
-            @click="setThemeMode(opt.val)"
-          >
-            <Sun v-if="opt.val === 'light'" :size="13" />
-            <Moon v-else-if="opt.val === 'dark'" :size="13" />
-            <MonitorSmartphone v-else :size="13" />
-            {{ opt.label }}
-          </button>
-        </div>
-        <p class="text-[11px] text-[#9A8B7E]">
-          暖夜主题采用暖深棕底色，切换时同步适配系统状态栏。
-        </p>
-      </div>
-
-      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+      <div v-else-if="activePage === 'cleanup'" class="journal-card rounded-[22px] p-4 space-y-2.5">
         <h2 class="text-sm font-bold text-[#3D352E]">体验与清理</h2>
         <div class="grid grid-cols-2 gap-2">
           <button
@@ -1907,7 +2124,23 @@ useBackClose(confirmOpen, closeConfirm)
           </button>
         </div>
       </div>
-    </div>
+    </template>
+
+    <!-- 隐藏文件选择器始终挂载：确保主菜单点击「导入外部账单」可直接唤起 -->
+    <input
+      ref="billFileInputEl"
+      type="file"
+      accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+      class="hidden"
+      @change="onBillFileSelected"
+    />
+    <input
+      ref="fileInputEl"
+      type="file"
+      accept="application/json,.json"
+      class="hidden"
+      @change="onFileSelected"
+    />
 
     <!-- 自定义手账分类选择弹窗 -->
     <CategoryPickerModal
