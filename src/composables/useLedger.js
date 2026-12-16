@@ -108,17 +108,30 @@ async function reloadAll() {
 }
 
 export function useLedger() {
+  let initRetryCount = 0
   async function init() {
     if (initialized.value) return
-    await ensureSeedData()
-    // 首次初始化默认账户（仅多账户启用后展示，不影响单账本界面）
-    if (!localStorage.getItem(ACCOUNTS_SEED_KEY)) {
-      const existing = await storage.getAccounts()
-      if (!existing.length) await storage.bulkPutAccounts(DEFAULT_ACCOUNTS)
-      localStorage.setItem(ACCOUNTS_SEED_KEY, '1')
+    try {
+      await ensureSeedData()
+      // 首次初始化默认账户（仅多账户启用后展示，不影响单账本界面）
+      if (!localStorage.getItem(ACCOUNTS_SEED_KEY)) {
+        const existing = await storage.getAccounts()
+        if (!existing.length) await storage.bulkPutAccounts(DEFAULT_ACCOUNTS)
+        localStorage.setItem(ACCOUNTS_SEED_KEY, '1')
+      }
+      await reloadAll()
+      initialized.value = true
+      initRetryCount = 0
+    } catch (err) {
+      // 数据层偶发初始化失败（如热重载瞬间插件调用异常）：自动重试，避免首屏停留在空数据
+      initRetryCount += 1
+      console.warn('[warm-ledger] 数据初始化失败，准备重试:', err)
+      if (initRetryCount <= 3) {
+        setTimeout(() => {
+          init().catch(() => {})
+        }, 1500)
+      }
     }
-    await reloadAll()
-    initialized.value = true
   }
 
   const categoryMap = computed(() => {

@@ -78,9 +78,27 @@ let connection = null // SQLiteDBConnection 实例
 async function ensureConnection() {
   if (connection) return connection
   const helper = new SQLiteConnection(CapacitorSQLite)
+  // 热更新 setServerBasePath 只重载 WebView 页面，原生端 dbDict 仍保留旧连接，
+  // 而新页面 JS 侧 _connectionDict 为空，直接 createConnection 会抛 "Connection already exists"。
+  // 先做一致性清理：原生无连接时无害，有残留连接时自动关闭（不删库）后重新创建。
+  try {
+    await helper.checkConnectionsConsistency()
+  } catch {
+    // 插件一致性检查异常不阻塞主流程，后续还有 createConnection 的兜底重试
+  }
   const isConn = await helper.isConnection(DB_NAME, false)
   if (!isConn?.result) {
-    await helper.createConnection(DB_NAME, false, 'no-encryption', 1, false)
+    try {
+      await helper.createConnection(DB_NAME, false, 'no-encryption', 1, false)
+    } catch (err) {
+      if (/already exists/i.test(String(err?.message || err))) {
+        // 兜底：原生残留连接关闭后重试创建
+        await helper.checkConnectionsConsistency().catch(() => {})
+        await helper.createConnection(DB_NAME, false, 'no-encryption', 1, false)
+      } else {
+        throw err
+      }
+    }
   }
   connection = await helper.retrieveConnection(DB_NAME, false)
   const isOpen = await connection.isDBOpen()
