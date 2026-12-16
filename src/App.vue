@@ -2,13 +2,16 @@
 import { onMounted } from 'vue'
 import { RouterView, useRouter } from 'vue-router'
 import PrivacyLockModal from './components/PrivacyLockModal.vue'
+import AppUpdateModal from './components/AppUpdateModal.vue'
 import { useLedger, triggerToastAction } from './composables/useLedger'
 import { usePrivacyLock } from './composables/usePrivacyLock'
+import { useAppUpdater } from './composables/useAppUpdater'
 import { initNativeShell, isNativeApp } from './platform/native'
 import { bindNotificationTap } from './platform/notifications'
 
 const { init, toastMessage, toastAction } = useLedger()
 const { isLocked, initLock } = usePrivacyLock()
+const { initUpdater } = useAppUpdater()
 const router = useRouter()
 
 onMounted(() => {
@@ -16,6 +19,8 @@ onMounted(() => {
   bindNotificationTap(router)
   initLock()
   init()
+  // 确认 OTA 热更成功（confirmBundleReady）+ 延迟静默检查更新
+  initUpdater()
 })
 
 // 原生 App 铺满全屏（无桌面预览圆角相框），并适配状态栏安全区
@@ -60,6 +65,9 @@ const shellStyle = isNativeApp()
 
     <!-- 本地隐私锁全屏解锁层 -->
     <PrivacyLockModal :open="isLocked" mode="unlock" />
+
+    <!-- 双轨自动更新弹窗（OTA 热更新 / APK 整包更新） -->
+    <AppUpdateModal />
   </div>
 </template>
 

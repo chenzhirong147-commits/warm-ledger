@@ -1,0 +1,251 @@
+// 双轨自动更新平台封装：
+// - 轨道 A：前端资源 OTA 热更新（原生 AppUpdater 插件）
+// - 轨道 B：APK 整包更新（原生下载 + FileProvider 调起系统安装器）
+// Web/PWA 端安全降级
+import { registerPlugin } from '@capacitor/core'
+import { isNativeApp } from './native'
+import { runWithoutAutoLock, armAutoLockBypass } from '../composables/usePrivacyLock'
+
+const AppUpdater = registerPlugin('AppUpdater')
+
+export const DEFAULT_MANIFEST_URL =
+  'https://github.com/chenzhirong147-commits/warm-ledger/releases/download/latest/update.json'
+
+export const MIRROR_PRESETS = [
+  { label: '不使用加速（GitHub 直连）', value: '' },
+  { label: 'ghproxy 加速（ghproxy.net）', value: 'https://ghproxy.net/' },
+  { label: 'gh-proxy 加速（gh-proxy.com）', value: 'https://gh-proxy.com/' }
+]
+
+const CFG_KEY = 'warm_ledger_updater_cfg_v1'
+const LAST_CHECK_KEY = 'warm_ledger_updater_last_check_at'
+const CHECK_COOLDOWN_MS = 60 * 60 * 1000 // 1 小时冷却防刷
+
+export function getUpdaterConfig() {
+  try {
+    const raw = localStorage.getItem(CFG_KEY)
+    if (raw) {
+      const cfg = JSON.parse(raw)
+      return {
+        manifestUrl: String(cfg.manifestUrl || DEFAULT_MANIFEST_URL),
+        mirrorPrefix: String(cfg.mirrorPrefix || ''),
+        autoCheck: cfg.autoCheck !== false,
+        ignoredVersion: String(cfg.ignoredVersion || '')
+      }
+    }
+  } catch {
+    // ignore corrupted config
+  }
+  return {
+    manifestUrl: DEFAULT_MANIFEST_URL,
+    mirrorPrefix: '',
+    autoCheck: true,
+    ignoredVersion: ''
+  }
+}
+
+export function saveUpdaterConfig(cfg) {
+  localStorage.setItem(CFG_KEY, JSON.stringify(cfg))
+}
+
+export function getLastCheckAt() {
+  return Number(localStorage.getItem(LAST_CHECK_KEY) || 0) || 0
+}
+
+export function markChecked() {
+  localStorage.setItem(LAST_CHECK_KEY, String(Date.now()))
+}
+
+export function canAutoCheckNow() {
+  return Date.now() - getLastCheckAt() >= CHECK_COOLDOWN_MS
+}
+
+// ===== 版本比较与地址解析 =====
+
+function parseVersion(v) {
+  const raw = String(v ?? '').trim().replace(/^v/i, '')
+  const [core, buildStr] = raw.split('+')
+  const coreParts = String(core || '')
+    .split('.')
+    .map((n) => parseInt(n, 10))
+  const build = buildStr !== undefined ? parseInt(buildStr, 10) : 0
+  return [
+    Number.isFinite(coreParts[0]) ? coreParts[0] : 0,
+    Number.isFinite(coreParts[1]) ? coreParts[1] : 0,
+    Number.isFinite(coreParts[2]) ? coreParts[2] : 0,
+    Number.isFinite(build) ? build : 0
+  ]
+}
+
+/**
+ * 比较语义化版本（支持 1.2.0+15 构建号格式）
+ * @returns {number} a > b 返回 1，a < b 返回 -1，相等返回 0
+ */
+export function compareVersions(a, b) {
+  const pa = parseVersion(a)
+  const pb = parseVersion(b)
+  for (let i = 0; i < 4; i++) {
+    if (pa[i] > pb[i]) return 1
+    if (pa[i] < pb[i]) return -1
+  }
+  return 0
+}
+
+/**
+ * 基于 update.json 所在目录解析资源地址，支持：
+ * - 相对路径（与 update.json 同目录）
+ * - 绝对地址（原样返回）
+ * - 可选国内加速前缀（mirrorPrefix，如 https://ghproxy.net/）
+ */
+export function resolveAssetUrl(manifestUrl, assetPath, mirrorPrefix = '') {
+  const asset = String(assetPath || '').trim()
+  if (!asset) return ''
+  let resolved
+  if (/^https?:\/\//i.test(asset)) {
+    resolved = asset
+  } else {
+    const base = String(manifestUrl || '').split('?')[0].split('#')[0]
+    const idx = base.lastIndexOf('/')
+    const baseDir = idx >= 0 ? base.slice(0, idx + 1) : base
+    resolved = baseDir + asset.replace(/^\/+/, '')
+  }
+  const prefix = String(mirrorPrefix || '').trim()
+  if (prefix && /^https?:\/\//i.test(resolved)) {
+    // 加速前缀仅作用于外链绝对地址
+    return `${prefix.replace(/\/+$/, '')}/${resolved}`
+  }
+  return resolved
+}
+
+// ===== 构建 / 版本信息 =====
+
+export function getWebBuildInfo() {
+  return {
+    webVersion: typeof __APP_WEB_VERSION__ !== 'undefined' ? __APP_WEB_VERSION__ : '1.0.0',
+    buildTime: typeof __APP_BUILD_TIME__ !== 'undefined' ? __APP_BUILD_TIME__ : ''
+  }
+}
+
+export async function getNativeAppInfo() {
+  if (!isNativeApp()) {
+    const { webVersion } = getWebBuildInfo()
+    return {
+      nativeVersionName: webVersion,
+      nativeVersionCode: 0,
+      activeWebVersion: 'builtin',
+      rolledBackVersion: '',
+      serverBasePath: ''
+    }
+  }
+  try {
+    const res = await AppUpdater.getAppInfo()
+    return {
+      nativeVersionName: res?.nativeVersionName || '',
+      nativeVersionCode: Number(res?.nativeVersionCode) || 0,
+      activeWebVersion: res?.activeWebVersion || 'builtin',
+      rolledBackVersion: res?.rolledBackVersion || '',
+      serverBasePath: res?.serverBasePath || ''
+    }
+  } catch {
+    return {
+      nativeVersionName: '',
+      nativeVersionCode: 0,
+      activeWebVersion: 'builtin',
+      rolledBackVersion: '',
+      serverBasePath: ''
+    }
+  }
+}
+
+/** 原生端注销遗留的 PWA Service Worker 与缓存，避免拦截 Capacitor 热更新资源 */
+export async function cleanupLegacyServiceWorker() {
+  if (!isNativeApp()) return
+  try {
+    if (typeof navigator !== 'undefined' && navigator.serviceWorker) {
+      const regs = await navigator.serviceWorker.getRegistrations()
+      for (const reg of regs) await reg.unregister()
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if (typeof caches !== 'undefined') {
+      const keys = await caches.keys()
+      for (const key of keys) await caches.delete(key)
+    }
+  } catch {
+    // ignore
+  }
+}
+
+// ===== 清单拉取 =====
+
+export async function fetchManifest(url) {
+  if (isNativeApp()) {
+    const res = await AppUpdater.fetchManifest({ url })
+    return { body: res?.body || '', baseUrl: res?.baseUrl || '' }
+  }
+  // Web 端降级：直接 fetch（需服务端允许 CORS）
+  const res = await fetch(url, { cache: 'no-store' })
+  if (!res.ok) throw new Error(`更新清单请求失败（HTTP ${res.status}）`)
+  const body = await res.text()
+  const baseIdx = url.lastIndexOf('/')
+  const baseUrl = baseIdx >= 0 ? url.slice(0, baseIdx + 1) : url
+  return { body, baseUrl }
+}
+
+// ===== 轨道 A：OTA 热更新 =====
+
+export async function applyWebBundle({ url, version, sha256 }) {
+  if (!isNativeApp()) throw new Error('浏览器环境不支持热更新，请刷新页面获取最新版本')
+  return AppUpdater.downloadAndApplyWebBundle({
+    url,
+    version,
+    sha256: sha256 || ''
+  })
+}
+
+export async function confirmBundleReady() {
+  if (!isNativeApp()) return { activeWebVersion: 'builtin' }
+  try {
+    return await AppUpdater.confirmBundleReady()
+  } catch {
+    return { activeWebVersion: 'builtin' }
+  }
+}
+
+export async function resetToBuiltInBundle() {
+  if (!isNativeApp()) return
+  await AppUpdater.resetToBuiltIn()
+}
+
+// ===== 轨道 B：APK 整包更新 =====
+
+export async function downloadAndInstallApk({ url, sha256 }) {
+  if (!isNativeApp()) throw new Error('浏览器环境不支持应用内安装，请到 GitHub 下载安装包')
+  // 系统安装器与授权页会把 App 顶到后台：守卫防止返回后被隐私锁误锁
+  armAutoLockBypass()
+  return runWithoutAutoLock(() =>
+    AppUpdater.downloadAndInstallApk({
+      url,
+      sha256: sha256 || ''
+    })
+  )
+}
+
+export async function openInstallPermissionSettings() {
+  if (!isNativeApp()) return
+  armAutoLockBypass()
+  await AppUpdater.openInstallPermissionSettings()
+}
+
+export function addDownloadProgressListener(callback) {
+  if (!isNativeApp()) {
+    return { remove: () => {} }
+  }
+  const handle = AppUpdater.addListener('downloadProgress', (data) => {
+    if (data && data.progress >= 100) armAutoLockBypass()
+    callback(data)
+  })
+  return handle
+}

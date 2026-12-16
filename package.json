@@ -2,13 +2,15 @@
   "name": "number-book",
   "private": true,
   "version": "1.0.0",
+  "nativeVersionCode": 2,
   "type": "module",
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview --host",
     "cap:sync": "vite build && npx cap sync android",
-    "cap:open": "npx cap open android"
+    "cap:open": "npx cap open android",
+    "update:manifest": "node scripts/generate-update-manifest.mjs"
   },
   "dependencies": {
     "@capacitor-community/sqlite": "^7.0.3",

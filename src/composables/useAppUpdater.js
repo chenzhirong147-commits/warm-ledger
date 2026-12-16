@@ -1,0 +1,270 @@
+// 应用自动更新状态管理（单例）
+import { ref, reactive } from 'vue'
+import { showToast } from './useLedger'
+import { isNativeApp } from '../platform/native'
+import {
+  getUpdaterConfig,
+  saveUpdaterConfig,
+  markChecked,
+  canAutoCheckNow,
+  getWebBuildInfo,
+  getNativeAppInfo,
+  cleanupLegacyServiceWorker,
+  fetchManifest,
+  applyWebBundle,
+  confirmBundleReady,
+  resetToBuiltInBundle,
+  downloadAndInstallApk,
+  openInstallPermissionSettings,
+  addDownloadProgressListener,
+  compareVersions,
+  resolveAssetUrl,
+  DEFAULT_MANIFEST_URL
+} from '../platform/updater'
+
+const checking = ref(false)
+const updateModalOpen = ref(false)
+const updateInfo = ref(null) // { kind: 'web' | 'apk', version, currentVersion, size, changelog, url, sha256 }
+const downloading = ref(false)
+const progress = reactive({ stage: '', percent: 0, loaded: 0, total: 0 })
+const errorMsg = ref('')
+const needInstallPermission = ref(false)
+const currentVersionInfo = reactive({
+  nativeVersionName: '',
+  nativeVersionCode: 0,
+  activeWebVersion: 'builtin',
+  webVersion: getWebBuildInfo().webVersion,
+  buildTime: getWebBuildInfo().buildTime
+})
+
+let initialized = false
+let progressListener = null
+
+async function refreshVersionInfo() {
+  const info = await getNativeAppInfo()
+  Object.assign(currentVersionInfo, info, {
+    webVersion: getWebBuildInfo().webVersion,
+    buildTime: getWebBuildInfo().buildTime
+  })
+}
+
+/** 当前实际生效的前端版本：有热更包用热更包版本，否则用内置包编译版本 */
+function getEffectiveWebVersion() {
+  const active = currentVersionInfo.activeWebVersion
+  if (active && active !== 'builtin') return active
+  return getWebBuildInfo().webVersion
+}
+
+export function useAppUpdater() {
+  /** App.vue 挂载后调用：确认热更成功 + 延迟静默检查 */
+  async function initUpdater() {
+    if (initialized) return
+    initialized = true
+
+    if (isNativeApp()) {
+      await cleanupLegacyServiceWorker()
+      await refreshVersionInfo()
+      if (currentVersionInfo.rolledBackVersion) {
+        showToast(`上次热更新（${currentVersionInfo.rolledBackVersion}）未通过自检，已自动回滚稳定版本`)
+      }
+      await confirmBundleReady()
+      await refreshVersionInfo()
+      if (!progressListener) {
+        progressListener = addDownloadProgressListener((data) => {
+          progress.stage = data.stage || ''
+          progress.percent = Number(data.progress) || 0
+          progress.loaded = Number(data.loaded) || 0
+          progress.total = Number(data.total) || 0
+        })
+      }
+    } else {
+      await refreshVersionInfo()
+    }
+
+    // 启动延迟 2 秒静默检查（1 小时冷却 + 开关控制）
+    const cfg = getUpdaterConfig()
+    if (cfg.autoCheck && canAutoCheckNow()) {
+      setTimeout(() => {
+        checkForUpdate({ manual: false }).catch(() => {})
+      }, 2000)
+    }
+  }
+
+  /** 检查更新；manual=true 时无更新/失败均给出轻提示 */
+  async function checkForUpdate({ manual = false } = {}) {
+    if (checking.value) return null
+    checking.value = true
+    errorMsg.value = ''
+    try {
+      const cfg = getUpdaterConfig()
+      const { body } = await fetchManifest(cfg.manifestUrl)
+      let manifest
+      try {
+        manifest = JSON.parse(body)
+      } catch {
+        throw new Error('更新清单格式无效')
+      }
+      markChecked()
+
+      const nativeCode = Number(currentVersionInfo.nativeVersionCode) || 0
+      const manifestNativeCode = Number(manifest.nativeVersionCode) || 0
+      let info = null
+
+      if (manifestNativeCode > nativeCode) {
+        // 轨道 B：原生版本更高 → APK 整包更新
+        const versionLabel = manifest.version || manifest.webVersion || `native-${manifestNativeCode}`
+        info = {
+          kind: 'apk',
+          version: String(versionLabel),
+          currentVersion: currentVersionInfo.nativeVersionName || getWebBuildInfo().webVersion,
+          size: Number(manifest.apkSize) || 0,
+          changelog: manifest.changelog || '',
+          assetPath: manifest.apkUrl,
+          sha256: manifest.apkSha256 || ''
+        }
+      } else if (
+        manifest.webVersion &&
+        compareVersions(manifest.webVersion, getEffectiveWebVersion()) > 0
+      ) {
+        // 轨道 A：前端版本更高 → OTA 热更新
+        info = {
+          kind: 'web',
+          version: manifest.webVersion,
+          currentVersion: getEffectiveWebVersion(),
+          size: Number(manifest.webSize) || 0,
+          changelog: manifest.changelog || '',
+          assetPath: manifest.webUrl,
+          sha256: manifest.webSha256 || ''
+        }
+      }
+
+      if (!info) {
+        if (manual) showToast('当前已是最新版本')
+        return null
+      }
+
+      if (!manual && cfg.ignoredVersion && cfg.ignoredVersion === info.version) {
+        return null
+      }
+
+      info.url = resolveAssetUrl(cfg.manifestUrl, info.assetPath, cfg.mirrorPrefix)
+      updateInfo.value = info
+      needInstallPermission.value = false
+      errorMsg.value = ''
+      updateModalOpen.value = true
+      return info
+    } catch (err) {
+      errorMsg.value = err?.message || '检查更新失败'
+      if (manual) showToast(errorMsg.value)
+      return null
+    } finally {
+      checking.value = false
+    }
+  }
+
+  /** 开始下载并应用更新 */
+  async function startUpdate() {
+    if (!updateInfo.value || downloading.value) return
+    downloading.value = true
+    errorMsg.value = ''
+    needInstallPermission.value = false
+    progress.stage = updateInfo.value.kind
+    progress.percent = 0
+    progress.loaded = 0
+    progress.total = updateInfo.value.size || 0
+    try {
+      if (updateInfo.value.kind === 'web') {
+        await applyWebBundle({
+          url: updateInfo.value.url,
+          version: updateInfo.value.version,
+          sha256: updateInfo.value.sha256
+        })
+        // 原生侧 setServerBasePath 后 WebView 自动重载到新版本
+      } else {
+        const res = await downloadAndInstallApk({
+          url: updateInfo.value.url,
+          sha256: updateInfo.value.sha256
+        })
+        if (res?.needInstallPermission) {
+          needInstallPermission.value = true
+          showToast('请先允许暖账安装未知应用')
+        } else if (res?.installing) {
+          showToast('下载完成，即将调起系统安装器')
+        }
+      }
+    } catch (err) {
+      errorMsg.value = err?.message || '更新失败'
+      showToast(errorMsg.value)
+    } finally {
+      downloading.value = false
+    }
+  }
+
+  async function openInstallPermission() {
+    try {
+      await openInstallPermissionSettings()
+    } catch (err) {
+      showToast(err?.message || '无法打开权限设置')
+    }
+  }
+
+  function ignoreCurrentUpdate() {
+    if (!updateInfo.value) return
+    const cfg = getUpdaterConfig()
+    cfg.ignoredVersion = updateInfo.value.version
+    saveUpdaterConfig(cfg)
+    updateModalOpen.value = false
+    showToast('已忽略此版本，可随时在设置中手动检查')
+  }
+
+  function closeUpdateModal() {
+    if (downloading.value) return
+    updateModalOpen.value = false
+  }
+
+  async function resetBuiltInBundle() {
+    try {
+      await resetToBuiltInBundle()
+      showToast('已恢复内置出厂版本')
+    } catch (err) {
+      showToast(err?.message || '恢复失败')
+    }
+  }
+
+  function setAutoCheck(enabled) {
+    const cfg = getUpdaterConfig()
+    cfg.autoCheck = Boolean(enabled)
+    saveUpdaterConfig(cfg)
+  }
+
+  function updateManifestSource({ manifestUrl, mirrorPrefix } = {}) {
+    const cfg = getUpdaterConfig()
+    if (manifestUrl !== undefined) {
+      cfg.manifestUrl = String(manifestUrl).trim() || DEFAULT_MANIFEST_URL
+    }
+    if (mirrorPrefix !== undefined) {
+      cfg.mirrorPrefix = String(mirrorPrefix).trim()
+    }
+    saveUpdaterConfig(cfg)
+  }
+
+  return {
+    checking,
+    updateModalOpen,
+    updateInfo,
+    downloading,
+    progress,
+    errorMsg,
+    needInstallPermission,
+    currentVersionInfo,
+    initUpdater,
+    checkForUpdate,
+    startUpdate,
+    openInstallPermission,
+    ignoreCurrentUpdate,
+    closeUpdateModal,
+    resetBuiltInBundle,
+    setAutoCheck,
+    updateManifestSource
+  }
+}

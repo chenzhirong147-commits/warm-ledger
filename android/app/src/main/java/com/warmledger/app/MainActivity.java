@@ -8,8 +8,11 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // 启动保护：APK 升级清旧热更缓存 + 防白屏自动回滚（必须在 super.onCreate 之前）
+        AppUpdaterPlugin.handleStartupGuard(this);
         // 自定义插件必须在 super.onCreate 之前注册
         registerPlugin(WidgetBridgePlugin.class);
+        registerPlugin(AppUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
         applyWidgetRoute(getIntent(), 1200);
     }

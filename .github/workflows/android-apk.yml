@@ -1,6 +1,6 @@
 name: Android APK
 
-# 推送到 main 或手动触发时，云端自动编译并产出可下载的 debug APK
+# 推送 main 或手动触发时：构建 APK + 前端热更包 + update.json，并自动发布到 GitHub Release (latest)
 on:
   push:
     branches: [main]
@@ -8,10 +8,14 @@ on:
       - 'src/**'
       - 'android/**'
       - 'public/**'
+      - 'scripts/**'
       - 'package.json'
       - 'capacitor.config.json'
       - '.github/workflows/android-apk.yml'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -25,6 +29,15 @@ jobs:
       - name: Checkout 代码
         uses: actions/checkout@v4
 
+      - name: 读取版本信息
+        run: |
+          APP_VERSION=$(node -p "require('./package.json').version || '1.0.0'")
+          NATIVE_VERSION_CODE=$(node -p "require('./package.json').nativeVersionCode || 2")
+          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
+          echo "NATIVE_VERSION_CODE=$NATIVE_VERSION_CODE" >> $GITHUB_ENV
+          echo "WEB_VERSION=${APP_VERSION}+${{ github.run_number }}" >> $GITHUB_ENV
+          echo "应用版本 $APP_VERSION / 原生版本码 $NATIVE_VERSION_CODE / 前端版本 ${APP_VERSION}+${{ github.run_number }}"
+
       - name: 安装 Node 20
         uses: actions/setup-node@v4
         with:
@@ -34,7 +47,7 @@ jobs:
       - name: 安装依赖并构建 Web 产物
         run: |
           npm ci
-          npm run build
+          APP_WEB_VERSION="${WEB_VERSION}" npm run build
 
       - name: 同步 Capacitor Android
         run: npx cap sync android
@@ -49,7 +62,7 @@ jobs:
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon -PappVersionCode=${NATIVE_VERSION_CODE} -PappVersionName=${APP_VERSION}
 
       # 配置了 GitHub Secrets（KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD）后，
       # 同步产出正式签名 APK；未配置时自动跳过
@@ -69,7 +82,23 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
           cd android
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon -PappVersionCode=${NATIVE_VERSION_CODE} -PappVersionName=${APP_VERSION}
+
+      - name: 打包热更包并生成 update.json
+        env:
+          CHANGELOG: ${{ github.event.head_commit.message }}
+          WEB_ZIP: release-assets/warm-ledger-web.zip
+          APK_FILE: release-assets/warm-ledger-app.apk
+          OUT_DIR: release-assets
+        run: |
+          mkdir -p release-assets
+          (cd dist && zip -r ../release-assets/warm-ledger-web.zip .)
+          if [ "${{ steps.release.outcome }}" = "success" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk release-assets/warm-ledger-app.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk release-assets/warm-ledger-app.apk
+          fi
+          node scripts/generate-update-manifest.mjs
 
       - name: 上传 Debug APK
         uses: actions/upload-artifact@v4
@@ -83,3 +112,26 @@ jobs:
         with:
           name: warm-ledger-release-apk
           path: android/app/build/outputs/apk/release/app-release.apk
+
+      - name: 上传自动更新产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: warm-ledger-update-assets
+          path: release-assets/*
+
+      - name: 发布最新版本到 GitHub Release (latest)
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: 暖账最新版本
+          body: |
+            前端版本：${{ env.WEB_VERSION }}
+            原生版本码：${{ env.NATIVE_VERSION_CODE }}
+
+            ${{ github.event.head_commit.message }}
+          files: |
+            release-assets/update.json
+            release-assets/warm-ledger-web.zip
+            release-assets/warm-ledger-app.apk
+          make_latest: 'true'
