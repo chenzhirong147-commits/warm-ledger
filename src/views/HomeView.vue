@@ -469,52 +469,52 @@ function onItemTouchEnd() {
 <template>
   <div class="px-4 pt-4 pb-6 space-y-4">
     <!-- 顶部品牌与月份选择 -->
-    <div class="flex items-center justify-between gap-2">
-      <div class="flex items-center gap-2">
-        <div>
-          <h1 class="text-lg font-bold tracking-tight text-[#3D352E]">暖账手账</h1>
-          <p class="text-[11px] text-[#9A8B7E]">本地离线 · 轻盈记录每一天</p>
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="text-lg font-bold tracking-tight text-[#3D352E] whitespace-nowrap">暖账手账</h1>
+          <button
+            v-if="lockEnabled"
+            type="button"
+            class="w-7 h-7 rounded-full bg-[#FFFDF9] border border-[#EDE4D8] text-[#D97757] flex items-center justify-center active:scale-95 transition shrink-0"
+            title="立即锁定手账"
+            @click="lockNow"
+          >
+            <Lock :size="13" />
+          </button>
+          <div
+            v-if="streakDays > 0"
+            class="px-2.5 py-1 rounded-full bg-[#FCEEE8] text-[#D97757] text-[10px] font-semibold inline-flex items-center gap-1 num-font shrink-0 whitespace-nowrap"
+            title="连续记账天数"
+          >
+            <Flame :size="12" />
+            连记 {{ streakDays }} 天
+          </div>
         </div>
-        <button
-          v-if="lockEnabled"
-          type="button"
-          class="w-7 h-7 rounded-full bg-[#FFFDF9] border border-[#EDE4D8] text-[#D97757] flex items-center justify-center active:scale-95 transition"
-          title="立即锁定手账"
-          @click="lockNow"
-        >
-          <Lock :size="13" />
-        </button>
-        <div
-          v-if="streakDays > 0"
-          class="px-2.5 py-1 rounded-full bg-[#FCEEE8] text-[#D97757] text-[10px] font-semibold inline-flex items-center gap-1 num-font shrink-0"
-          title="连续记账天数"
-        >
-          <Flame :size="12" />
-          连记 {{ streakDays }} 天
-        </div>
+        <p class="text-[11px] text-[#9A8B7E] mt-0.5 truncate">本地离线 · 轻盈记录每一天</p>
       </div>
 
-      <div class="inline-flex items-center gap-1 bg-[#FFFDF9] border border-[#EDE4D8] rounded-full px-1.5 py-1 shadow-2xs">
+      <div class="inline-flex items-center gap-0.5 bg-[#FFFDF9] border border-[#EDE4D8] rounded-full px-1 py-1 shadow-2xs shrink-0">
         <button
-          class="w-7 h-7 rounded-full flex items-center justify-center text-[#7A6C60] active:bg-[#F3ECE2]"
+          class="w-6 h-6 rounded-full flex items-center justify-center text-[#7A6C60] active:bg-[#F3ECE2] shrink-0"
           @click="prevMonth"
           aria-label="上个月"
         >
-          <ChevronLeft :size="16" />
+          <ChevronLeft :size="15" />
         </button>
         <button
-          class="inline-flex items-center gap-0.5 text-xs font-semibold text-[#3D352E] px-1.5 py-0.5 rounded-full active:bg-[#F3ECE2] num-font"
+          class="inline-flex items-center gap-0.5 text-xs font-semibold text-[#3D352E] px-1 py-0.5 rounded-full active:bg-[#F3ECE2] num-font whitespace-nowrap"
           @click="monthPickerOpen = true"
         >
           <span>{{ formatMonthLabel(selectedMonth) }}</span>
-          <ChevronDown :size="13" class="text-[#9A8B7E]" />
+          <ChevronDown :size="13" class="text-[#9A8B7E] shrink-0" />
         </button>
         <button
-          class="w-7 h-7 rounded-full flex items-center justify-center text-[#7A6C60] active:bg-[#F3ECE2]"
+          class="w-6 h-6 rounded-full flex items-center justify-center text-[#7A6C60] active:bg-[#F3ECE2] shrink-0"
           @click="nextMonth"
           aria-label="下个月"
         >
-          <ChevronRight :size="16" />
+          <ChevronRight :size="15" />
         </button>
       </div>
     </div>
@@ -679,10 +679,10 @@ function onItemTouchEnd() {
     </div>
 
     <!-- 列表 / 日历视图切换 -->
-    <div class="flex items-center justify-between">
-      <div class="inline-flex p-1 rounded-full journal-segment">
+    <div class="flex items-center justify-between gap-2 flex-wrap">
+      <div class="inline-flex p-1 rounded-full journal-segment shrink-0">
         <button
-          class="px-3.5 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition"
+          class="px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
           :class="viewMode === 'list' ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
           @click="viewMode = 'list'"
         >
@@ -690,7 +690,7 @@ function onItemTouchEnd() {
           账单列表
         </button>
         <button
-          class="px-3.5 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition"
+          class="px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
           :class="viewMode === 'calendar' ? 'bg-[#FFFDF9] text-[#3D352E] shadow-2xs' : 'text-[#8C7E72]'"
           @click="
             viewMode = 'calendar';
@@ -701,7 +701,7 @@ function onItemTouchEnd() {
           收支日历
         </button>
         <button
-          class="px-3.5 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition"
+          class="px-3 py-1 rounded-full text-xs font-semibold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
           :class="multiSelectMode ? 'bg-[#D97757] text-white' : 'text-[#8C7E72]'"
           @click="multiSelectMode ? exitMultiSelect() : (multiSelectMode = true)"
         >
@@ -710,10 +710,10 @@ function onItemTouchEnd() {
         </button>
       </div>
 
-      <span v-if="multiSelectMode" class="text-[11px] font-semibold text-[#D97757] num-font">
+      <span v-if="multiSelectMode" class="text-[11px] font-semibold text-[#D97757] num-font ml-auto whitespace-nowrap">
         已选 {{ checkedIds.length }} 笔
       </span>
-      <span v-else class="text-[11px] text-[#9A8B7E]">
+      <span v-else class="text-[11px] text-[#9A8B7E] ml-auto whitespace-nowrap">
         {{ viewMode === 'list' ? '左滑/长按可多选或删除' : '点击日期查看当天账单' }}
       </span>
     </div>
