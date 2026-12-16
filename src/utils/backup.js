@@ -210,13 +210,31 @@ function sanitizeBackupData(raw) {
   }
 }
 
+/** 兼容部分 Android WebView 对 content:// File.text() 的差异，兜底走 FileReader */
+export function readFileAsText(file) {
+  if (typeof file?.text === 'function') {
+    return file.text().catch(() => readViaFileReader(file))
+  }
+  return readViaFileReader(file)
+}
+
+function readViaFileReader(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(new Error('无法读取所选文件，请确认文件位于手机下载或文档目录'))
+    reader.readAsText(file, 'utf-8')
+  })
+}
+
 /**
  * 导入 JSON 备份
  * @param {File} file
  * @param {'merge' | 'overwrite'} mode - merge: 保留现有数据并去重合并; overwrite: 全量覆盖
  */
 export async function importJsonBackup(file, mode = 'merge') {
-  const text = await file.text()
+  const rawText = await readFileAsText(file)
+  const text = rawText.replace(/^\uFEFF/, '').trim()
   let parsed
   try {
     parsed = JSON.parse(text)

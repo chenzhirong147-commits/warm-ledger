@@ -38,7 +38,7 @@ import { ICON_OPTIONS, COLOR_PRESETS } from '../constants/icons'
 import { useLedger, showToast } from '../composables/useLedger'
 import { usePrivacyLock, armAutoLockBypass } from '../composables/usePrivacyLock'
 import { useBackClose } from '../composables/useBackClose'
-import { exportJsonBackup, importJsonBackup, exportCsvBills, getLastBackupAt, markBackupDone } from '../utils/backup'
+import { exportJsonBackup, importJsonBackup, exportCsvBills, getLastBackupAt, markBackupDone, readFileAsText } from '../utils/backup'
 import { parseBillFile } from '../utils/billImporter'
 import { formatMoney } from '../utils/format'
 import { isBiometricAvailable } from '../platform/biometric'
@@ -702,7 +702,7 @@ const jsonImportMode = ref('merge') // 'merge' | 'overwrite'
 const lastBackupLabel = ref(formatBackupTime(getLastBackupAt()))
 
 function formatBackupTime(ts) {
-  if (!ts) return '尚未备份'
+  if (!ts) return 'JSON 恢复 / 导出'
   const d = new Date(ts)
   const y = d.getFullYear()
   const m = String(d.getMonth() + 1).padStart(2, '0')
@@ -742,11 +742,55 @@ function triggerBillImport() {
   billFileInputEl.value?.click()
 }
 
+async function runJsonImport(file, mode) {
+  const res = await importJsonBackup(file, mode)
+  await reloadAll()
+  if (res.mode === 'merge') {
+    showToast(`合并完成：新增 ${res.added} 条，跳过重复 ${res.skipped} 条`)
+  } else {
+    showToast(`全量恢复成功：${res.added} 条账单`)
+  }
+}
+
 async function onBillFileSelected(e) {
   const file = e.target.files?.[0]
   e.target.value = ''
   if (!file) return
   try {
+    // 兼容误从「导入外部账单」入口选择暖账 JSON 备份的情况，自动识别并引导合并导入
+    if (/\.json$/i.test(file.name || '') || file.type === 'application/json') {
+      const text = (await readFileAsText(file)).replace(/^\uFEFF/, '').trim()
+      let parsed = null
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        parsed = null
+      }
+      if (parsed && parsed.app === 'warm-ledger' && typeof parsed.data === 'object') {
+        // 提前转为内存 File，避免等待确认期间 Android content:// 授权句柄失效
+        const cachedFile = new File([text], file.name || 'warm-ledger-backup.json', {
+          type: 'application/json'
+        })
+        openConfirm(
+          {
+            title: '检测到暖账 JSON 备份',
+            message: `「${file.name}」是暖账导出备份，是否按「合并导入」恢复（保留现有账单并自动去重）？`,
+            danger: false
+          },
+          async () => {
+            try {
+              await runJsonImport(cachedFile, 'merge')
+            } catch (err) {
+              showToast(err.message || '导入失败')
+            }
+          }
+        )
+        return
+      }
+      showToast('外部账单导入仅支持微信/支付宝/通用 CSV 或 XLSX；JSON 备份请确认未损坏')
+      return
+    }
+
     const res = await parseBillFile(file, transactions.value, categories.value)
     if (!res.items.length) {
       showToast('未解析到有效的收支记录，请检查文件内容')
@@ -764,13 +808,7 @@ async function onFileSelected(e) {
   e.target.value = ''
   if (!file) return
   try {
-    const res = await importJsonBackup(file, jsonImportMode.value)
-    await reloadAll()
-    if (res.mode === 'merge') {
-      showToast(`合并完成：新增 ${res.added} 条，跳过重复 ${res.skipped} 条`)
-    } else {
-      showToast(`全量恢复成功：${res.added} 条账单`)
-    }
+    await runJsonImport(file, jsonImportMode.value)
   } catch (err) {
     showToast(err.message || '导入失败')
   }
@@ -2126,11 +2164,10 @@ useBackClose(confirmOpen, closeConfirm)
       </div>
     </template>
 
-    <!-- 隐藏文件选择器始终挂载：确保主菜单点击「导入外部账单」可直接唤起 -->
+    <!-- 隐藏文件选择器始终挂载：均不限制 accept，防止 Android DocumentsUI 按 MIME 过滤导致 .json / .csv 置灰不可选 -->
     <input
       ref="billFileInputEl"
       type="file"
-      accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
       class="hidden"
       @change="onBillFileSelected"
     />
