@@ -436,6 +436,8 @@ async function handleBulkTag() {
 // 长按条目进入多选模式并勾选该笔
 let longPressTimer = null
 let longPressFired = false
+let longPressStartX = 0
+let longPressStartY = 0
 
 // 批量改分类 / 打标签弹层
 const batchCatOpen = ref(false)
@@ -467,6 +469,8 @@ function openBatchCategory() {
 function onItemTouchStart(id, e) {
   if (!multiSelectMode.value && e.touches?.length === 1) {
     longPressFired = false
+    longPressStartX = e.touches[0].clientX
+    longPressStartY = e.touches[0].clientY
     longPressTimer = setTimeout(() => {
       longPressTimer = null
       longPressFired = true
@@ -479,12 +483,15 @@ function onItemTouchStart(id, e) {
   }
 }
 
-function onItemTouchMove() {
-  if (longPressTimer) {
+function onItemTouchMove(e) {
+  if (!longPressTimer || !e?.touches?.length) return
+  // 10px 容差：吸收指腹自然抖动，只有明确上下滚动或左滑才取消长按
+  const dx = Math.abs(e.touches[0].clientX - longPressStartX)
+  const dy = Math.abs(e.touches[0].clientY - longPressStartY)
+  if (dx > 10 || dy > 10) {
     clearTimeout(longPressTimer)
     longPressTimer = null
   }
-  // 已触发的长按保留 longPressFired，微动也不关闭松手 click 忽略窗口
 }
 
 function onItemTouchEnd() {

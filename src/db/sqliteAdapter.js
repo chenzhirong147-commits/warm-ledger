@@ -115,10 +115,16 @@ export async function closeSqliteConnection() {
   readyPromise = null
   if (!conn) return
   try {
-    const isOpen = await conn.isDBOpen()
-    if (isOpen?.result) await conn.close()
+    // closeConnection 会关闭文件句柄并从原生端 dbDict 移除连接记录
+    const helper = new SQLiteConnection(CapacitorSQLite)
+    await helper.closeConnection(DB_NAME, false)
   } catch {
-    // 已关闭或连接失效时安全忽略
+    try {
+      const isOpen = await conn.isDBOpen()
+      if (isOpen?.result) await conn.close()
+    } catch {
+      // 已关闭或连接失效时安全忽略
+    }
   }
 }
 
