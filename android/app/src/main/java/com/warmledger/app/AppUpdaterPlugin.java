@@ -203,10 +203,12 @@ public class AppUpdaterPlugin extends Plugin {
                     return;
                 }
                 deleteDir(targetDir);
-                if (!tmpExtract.renameTo(targetDir)) {
+                if (tmpExtract.renameTo(targetDir)) {
+                    tmpExtract = null; // 原子重命名成功，无需再清理
+                } else {
+                    // 重命名失败降级复制：保留 tmpExtract 交由 finally 统一清理
                     copyDir(tmpExtract, targetDir);
                 }
-                tmpExtract = null; // 已成功替换为目标目录
 
                 String dirPath = targetDir.getAbsolutePath();
                 SharedPreferences prefs = ctx.getSharedPreferences(PREFS_UPDATER, Context.MODE_PRIVATE);

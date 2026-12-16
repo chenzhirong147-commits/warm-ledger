@@ -225,6 +225,8 @@ export function useAppUpdater() {
         showToast('已调起系统安装器')
       }
     } catch (err) {
+      // 缓存 APK 已被系统清理等情况：退出待授权状态，按钮切回「立即更新」可一键重下
+      needInstallPermission.value = false
       errorMsg.value = err?.message || '继续安装失败'
       showToast(errorMsg.value)
     } finally {

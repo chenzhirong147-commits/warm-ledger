@@ -232,7 +232,9 @@ input[type='number'] {
 .theme-dark .text-\[\#7C96B0\] {
   color: #8fb2d4;
 }
-.theme-dark .text-\[\#9C6B25\],
+.theme-dark .text-\[\#9C6B25\] {
+  color: #e6b86a;
+}
 .theme-dark .text-\[\#B3884B\],
 .theme-dark .text-\[\#7A5B32\] {
   color: #d0a75e;
