@@ -33,9 +33,16 @@ jobs:
         run: |
           APP_VERSION=$(node -p "require('./package.json').version || '1.0.0'")
           NATIVE_VERSION_CODE=$(node -p "require('./package.json').nativeVersionCode || 2")
-          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_ENV
-          echo "NATIVE_VERSION_CODE=$NATIVE_VERSION_CODE" >> $GITHUB_ENV
-          echo "WEB_VERSION=${APP_VERSION}+${{ github.run_number }}" >> $GITHUB_ENV
+          # 统一从最近一次提交说明读取更新日志：push 与 workflow_dispatch 手动触发都能取到
+          CHANGELOG=$(git log -1 --pretty=%B)
+          {
+            echo "APP_VERSION=$APP_VERSION"
+            echo "NATIVE_VERSION_CODE=$NATIVE_VERSION_CODE"
+            echo "WEB_VERSION=${APP_VERSION}+${{ github.run_number }}"
+            echo "CHANGELOG<<EOF"
+            echo "$CHANGELOG"
+            echo "EOF"
+          } >> "$GITHUB_ENV"
           echo "应用版本 $APP_VERSION / 原生版本码 $NATIVE_VERSION_CODE / 前端版本 ${APP_VERSION}+${{ github.run_number }}"
 
       - name: 安装 Node 20
@@ -86,7 +93,6 @@ jobs:
 
       - name: 打包热更包并生成 update.json
         env:
-          CHANGELOG: ${{ github.event.head_commit.message }}
           WEB_ZIP: release-assets/warm-ledger-web.zip
           APK_FILE: release-assets/warm-ledger-app.apk
           OUT_DIR: release-assets
@@ -129,7 +135,7 @@ jobs:
             前端版本：${{ env.WEB_VERSION }}
             原生版本码：${{ env.NATIVE_VERSION_CODE }}
 
-            ${{ github.event.head_commit.message }}
+            ${{ env.CHANGELOG }}
           files: |
             release-assets/update.json
             release-assets/warm-ledger-web.zip

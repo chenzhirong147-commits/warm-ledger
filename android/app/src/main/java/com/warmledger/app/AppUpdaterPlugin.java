@@ -19,6 +19,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -26,6 +27,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -46,6 +48,7 @@ public class AppUpdaterPlugin extends Plugin {
     private static final String KEY_SERVER_PATH = "serverBasePath";
     private static final String BUNDLES_DIR = "ota_bundles";
     private static final String BUILTIN_WEB_DIR = "public";
+    private static final String APK_FILE_NAME = "warm-ledger-update.apk";
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
@@ -174,6 +177,7 @@ public class AppUpdaterPlugin extends Plugin {
         final Context ctx = getContext();
         executor.execute(() -> {
             File tmpZip = null;
+            File tmpExtract = null;
             try {
                 File baseDir = new File(ctx.getFilesDir(), BUNDLES_DIR);
                 if (!baseDir.exists() && !baseDir.mkdirs()) {
@@ -186,32 +190,32 @@ public class AppUpdaterPlugin extends Plugin {
 
                 String actualSha = downloadFile(url.trim(), tmpZip, "web");
                 if (sha256 != null && !sha256.isEmpty() && !sha256.equalsIgnoreCase(actualSha)) {
-                    tmpZip.delete();
                     call.reject("更新包完整性校验失败（SHA-256 不匹配）");
                     return;
                 }
 
                 // 安全解压到临时目录后再原子替换（含 Zip Slip 路径穿越防护）
-                File tmpExtract = new File(baseDir, safeVersion + ".tmp");
+                tmpExtract = new File(baseDir, safeVersion + ".tmp");
                 deleteDir(tmpExtract);
                 unzipSafely(tmpZip, tmpExtract);
                 if (!new File(tmpExtract, "index.html").exists()) {
-                    deleteDir(tmpExtract);
                     call.reject("更新包内容无效（缺少 index.html）");
                     return;
                 }
                 deleteDir(targetDir);
                 if (!tmpExtract.renameTo(targetDir)) {
                     copyDir(tmpExtract, targetDir);
-                    deleteDir(tmpExtract);
                 }
+                tmpExtract = null; // 已成功替换为目标目录
 
                 String dirPath = targetDir.getAbsolutePath();
                 SharedPreferences prefs = ctx.getSharedPreferences(PREFS_UPDATER, Context.MODE_PRIVATE);
+                // 紧接着执行 setServerBasePath 热加载（第 1 次尝试），
+                // 若白屏未确认，下次冷启 handleStartupGuard 读到 attempts>=1 即可一次回滚
                 prefs.edit()
                         .putString("pending_bundle_version", version)
                         .putString("pending_bundle_path", dirPath)
-                        .putInt("pending_boot_attempts", 0)
+                        .putInt("pending_boot_attempts", 1)
                         .apply();
                 // 持久化到 Capacitor WebView 配置，冷启动同样生效
                 ctx.getSharedPreferences(PREFS_WEBVIEW, Context.MODE_PRIVATE)
@@ -228,8 +232,11 @@ public class AppUpdaterPlugin extends Plugin {
                     getBridge().setServerBasePath(dirPath);
                 });
             } catch (Exception e) {
-                if (tmpZip != null) tmpZip.delete();
                 call.reject("下载或解压更新包失败：" + e.getMessage());
+            } finally {
+                // 统一清理临时下载包与残余解压目录，防止缓存垃圾堆积
+                if (tmpZip != null) tmpZip.delete();
+                if (tmpExtract != null) deleteDir(tmpExtract);
             }
         });
     }
@@ -303,36 +310,94 @@ public class AppUpdaterPlugin extends Plugin {
                     call.reject("无法创建下载目录");
                     return;
                 }
-                File apkFile = new File(updatesDir, "warm-ledger-update.apk");
-                String actualSha = downloadFile(url.trim(), apkFile, "apk");
-                if (sha256 != null && !sha256.isEmpty() && !sha256.equalsIgnoreCase(actualSha)) {
-                    apkFile.delete();
+                File apkFile = new File(updatesDir, APK_FILE_NAME);
+                String expectedSha = sha256 == null ? "" : sha256.trim();
+
+                // 已下载的安装包校验命中：跳过重复下载，直接进入安装流程
+                if (apkFile.exists() && !expectedSha.isEmpty()) {
+                    String cachedSha = sha256File(apkFile);
+                    if (expectedSha.equalsIgnoreCase(cachedSha)) {
+                        long size = apkFile.length();
+                        emitProgress("apk", 100, size, size);
+                        finishInstall(ctx, apkFile, call);
+                        return;
+                    }
+                }
+
+                // 原子下载：先写 .part 临时文件，校验通过后再替换正式包，失败不破坏旧缓存
+                File partFile = new File(updatesDir, APK_FILE_NAME + ".part");
+                String actualSha;
+                try {
+                    actualSha = downloadFile(url.trim(), partFile, "apk");
+                } catch (Exception e) {
+                    partFile.delete();
+                    throw e;
+                }
+                if (!expectedSha.isEmpty() && !expectedSha.equalsIgnoreCase(actualSha)) {
+                    partFile.delete();
                     call.reject("安装包完整性校验失败（SHA-256 不匹配）");
                     return;
                 }
-
-                boolean needPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                        && !ctx.getPackageManager().canRequestPackageInstalls();
-
-                getBridge().executeOnMainThread(() -> {
-                    JSObject ret = new JSObject();
-                    if (needPermission) {
-                        ret.put("needInstallPermission", true);
-                        ret.put("installing", false);
-                        call.resolve(ret);
-                        return;
-                    }
-                    try {
-                        installApk(ctx, apkFile);
-                        ret.put("needInstallPermission", false);
-                        ret.put("installing", true);
-                        call.resolve(ret);
-                    } catch (Exception e) {
-                        call.reject("无法启动安装器：" + e.getMessage());
-                    }
-                });
+                apkFile.delete();
+                if (!partFile.renameTo(apkFile)) {
+                    copyFile(partFile, apkFile);
+                    partFile.delete();
+                }
+                finishInstall(ctx, apkFile, call);
             } catch (Exception e) {
                 call.reject("下载安装包失败：" + e.getMessage());
+            }
+        });
+    }
+
+    /** 用户开启「安装未知应用」权限后返回：复用已下载的 APK 直接调起安装器，无需重新下载 */
+    @PluginMethod
+    public void installDownloadedApk(PluginCall call) {
+        final String sha256 = call.getString("sha256", "");
+        final Context ctx = getContext();
+        executor.execute(() -> {
+            File apkFile = new File(new File(ctx.getCacheDir(), "updates"), APK_FILE_NAME);
+            if (!apkFile.exists() || apkFile.length() == 0) {
+                call.reject("未找到已下载的安装包，请重新下载");
+                return;
+            }
+            String expectedSha = sha256 == null ? "" : sha256.trim();
+            if (!expectedSha.isEmpty()) {
+                try {
+                    String actualSha = sha256File(apkFile);
+                    if (!expectedSha.equalsIgnoreCase(actualSha)) {
+                        apkFile.delete();
+                        call.reject("已下载安装包校验失败，请重新下载");
+                        return;
+                    }
+                } catch (Exception e) {
+                    call.reject("校验安装包失败：" + e.getMessage());
+                    return;
+                }
+            }
+            finishInstall(ctx, apkFile, call);
+        });
+    }
+
+    /** 统一安装入口：检查「安装未知应用」权限并在主线程启动系统安装器 */
+    private void finishInstall(Context ctx, File apkFile, PluginCall call) {
+        boolean needPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !ctx.getPackageManager().canRequestPackageInstalls();
+        getBridge().executeOnMainThread(() -> {
+            JSObject ret = new JSObject();
+            if (needPermission) {
+                ret.put("needInstallPermission", true);
+                ret.put("installing", false);
+                call.resolve(ret);
+                return;
+            }
+            try {
+                installApk(ctx, apkFile);
+                ret.put("needInstallPermission", false);
+                ret.put("installing", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("无法启动安装器：" + e.getMessage());
             }
         });
     }
@@ -377,6 +442,9 @@ public class AppUpdaterPlugin extends Plugin {
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(30000);
             conn.setInstanceFollowRedirects(false);
+            // 禁用 HTTP 缓存，确保清单与更新包始终拉取最新内容
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Cache-Control", "no-cache");
             conn.setRequestProperty("User-Agent", "WarmLedgerUpdater/1.0");
             if (accept != null) conn.setRequestProperty("Accept", accept);
             conn.connect();
@@ -409,6 +477,7 @@ public class AppUpdaterPlugin extends Plugin {
             try (InputStream in = conn.getInputStream(); FileOutputStream out = new FileOutputStream(dest)) {
                 byte[] buf = new byte[16 * 1024];
                 long loaded = 0;
+                long lastEmitBytes = 0;
                 int lastProgress = -1;
                 int len;
                 while ((len = in.read(buf)) != -1) {
@@ -421,13 +490,43 @@ public class AppUpdaterPlugin extends Plugin {
                             lastProgress = progress;
                             emitProgress(stage, progress, loaded, total);
                         }
+                    } else if (loaded - lastEmitBytes >= 64 * 1024) {
+                        // chunked 响应无 Content-Length：每 64KB 上报一次已下载字节数
+                        lastEmitBytes = loaded;
+                        emitProgress(stage, -1, loaded, -1);
                     }
                 }
                 out.flush();
+                if (total <= 0) {
+                    emitProgress(stage, 100, loaded, loaded);
+                }
             }
             return bytesToHex(digest.digest());
         } finally {
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String sha256File(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[16 * 1024];
+            int len;
+            while ((len = in.read(buf)) != -1) {
+                digest.update(buf, 0, len);
+            }
+        }
+        return bytesToHex(digest.digest());
+    }
+
+    private static void copyFile(File src, File dst) throws IOException {
+        try (InputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[16 * 1024];
+            int len;
+            while ((len = in.read(buf)) != -1) {
+                out.write(buf, 0, len);
+            }
+            out.flush();
         }
     }
 
@@ -442,15 +541,16 @@ public class AppUpdaterPlugin extends Plugin {
 
     private static String readStream(InputStream in) throws IOException {
         if (in == null) return "";
-        StringBuilder sb = new StringBuilder();
+        // 收集完整字节后统一按 UTF-8 解码，避免分块截断多字节中文
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
         try (InputStream stream = in) {
             byte[] buf = new byte[8192];
             int len;
             while ((len = stream.read(buf)) != -1) {
-                sb.append(new String(buf, 0, len, "UTF-8"));
+                baos.write(buf, 0, len);
             }
         }
-        return sb.toString();
+        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
     }
 
     private static String bytesToHex(byte[] bytes) {

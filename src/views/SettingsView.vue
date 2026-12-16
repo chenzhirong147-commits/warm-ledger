@@ -780,6 +780,18 @@ function onConfirmOk() {
   handler?.()
 }
 
+// 恢复内置版本前二次确认，防止误触直接删包重载
+function confirmResetBuiltInBundle() {
+  openConfirm(
+    {
+      title: '恢复内置出厂版本',
+      message:
+        '将删除已下载的热更新包并重新加载内置版本，前端将回到当前 APK 内置的稳定版本（不影响账单数据）。确定继续吗？'
+    },
+    () => resetBuiltInBundle()
+  )
+}
+
 useBackClose(confirmOpen, closeConfirm)
 </script>
 
@@ -1775,7 +1787,7 @@ useBackClose(confirmOpen, closeConfirm)
             v-if="isOtaActive"
             type="button"
             class="px-3 py-2.5 rounded-2xl bg-[#F3ECE2] text-xs font-semibold text-[#6B5D52] active:scale-95 transition"
-            @click="resetBuiltInBundle"
+            @click="confirmResetBuiltInBundle"
           >
             恢复内置版本
           </button>

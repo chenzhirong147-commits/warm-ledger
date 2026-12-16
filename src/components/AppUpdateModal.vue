@@ -12,6 +12,7 @@ const {
   errorMsg,
   needInstallPermission,
   startUpdate,
+  continueInstallApk,
   openInstallPermission,
   ignoreCurrentUpdate,
   closeUpdateModal
@@ -21,6 +22,8 @@ const {
 useBackClose(updateModalOpen, closeUpdateModal)
 
 const isWebUpdate = computed(() => updateInfo.value?.kind === 'web')
+// chunked 响应无 Content-Length 时 percent 为 -1，使用不确定进度条
+const isIndeterminate = computed(() => downloading.value && Number(progress.percent) < 0)
 
 function formatSize(bytes) {
   const n = Number(bytes) || 0
@@ -32,7 +35,10 @@ function formatSize(bytes) {
 const loadedText = computed(() => {
   const loaded = Number(progress.loaded) || 0
   const total = Number(progress.total) || Number(updateInfo.value?.size) || 0
-  if (!total) return ''
+  if (total <= 0) {
+    // 未知总大小：只展示已下载体积
+    return loaded > 0 ? `已下载 ${formatSize(loaded)}` : ''
+  }
   return `${formatSize(loaded)} / ${formatSize(total)}`
 })
 </script>
@@ -113,10 +119,17 @@ const loadedText = computed(() => {
                 <span class="text-[#6B5D52]">
                   {{ isWebUpdate ? '正在下载热更新包…' : '正在下载安装包…' }}
                 </span>
-                <span class="font-bold text-[#D97757]">{{ progress.percent }}%</span>
+                <span class="font-bold text-[#D97757]">
+                  {{ isIndeterminate ? '下载中' : `${progress.percent}%` }}
+                </span>
               </div>
               <div class="h-2 w-full rounded-full bg-[#F3ECE2] overflow-hidden">
                 <div
+                  v-if="isIndeterminate"
+                  class="h-full w-full rounded-full bg-[#D97757] animate-pulse"
+                />
+                <div
+                  v-else
                   class="h-full rounded-full bg-[#D97757] transition-all duration-200"
                   :style="{ width: `${Math.min(100, Math.max(0, progress.percent))}%` }"
                 />
@@ -143,6 +156,14 @@ const loadedText = computed(() => {
                 @click="openInstallPermission"
               >
                 前往开启安装权限
+              </button>
+              <button
+                type="button"
+                class="w-full py-2 rounded-xl bg-[#FFFDF9] border border-[#F2DFBA] text-[#9C6B25] text-xs font-semibold active:scale-95 transition disabled:opacity-40"
+                :disabled="downloading"
+                @click="continueInstallApk"
+              >
+                已开启权限，继续安装
               </button>
             </div>
 
@@ -181,10 +202,18 @@ const loadedText = computed(() => {
                 type="button"
                 class="flex-1 py-2.5 rounded-2xl bg-[#D97757] text-white text-xs font-semibold active:scale-95 transition disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
                 :disabled="downloading"
-                @click="startUpdate"
+                @click="needInstallPermission ? continueInstallApk() : startUpdate()"
               >
                 <Download :size="14" />
-                {{ downloading ? `下载中 ${progress.percent}%` : '立即更新' }}
+                {{
+                  downloading
+                    ? isIndeterminate
+                      ? '下载中…'
+                      : `下载中 ${progress.percent}%`
+                    : needInstallPermission
+                      ? '继续安装'
+                      : '立即更新'
+                }}
               </button>
             </div>
             <button

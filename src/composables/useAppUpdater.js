@@ -15,6 +15,7 @@ import {
   confirmBundleReady,
   resetToBuiltInBundle,
   downloadAndInstallApk,
+  installDownloadedApk,
   openInstallPermissionSettings,
   addDownloadProgressListener,
   compareVersions,
@@ -97,7 +98,8 @@ export function useAppUpdater() {
     errorMsg.value = ''
     try {
       const cfg = getUpdaterConfig()
-      const { body } = await fetchManifest(cfg.manifestUrl)
+      // 清单请求同样应用国内加速代理
+      const { body } = await fetchManifest(cfg.manifestUrl, cfg.mirrorPrefix)
       let manifest
       try {
         manifest = JSON.parse(body)
@@ -208,6 +210,28 @@ export function useAppUpdater() {
     }
   }
 
+  /** 授权「安装未知应用」返回后继续安装：复用已下载 APK，不重新下载 */
+  async function continueInstallApk() {
+    if (!updateInfo.value || updateInfo.value.kind !== 'apk' || downloading.value) return
+    downloading.value = true
+    errorMsg.value = ''
+    try {
+      const res = await installDownloadedApk({ sha256: updateInfo.value.sha256 })
+      if (res?.needInstallPermission) {
+        needInstallPermission.value = true
+        showToast('尚未开启安装权限，请先在系统设置中允许')
+      } else if (res?.installing) {
+        needInstallPermission.value = false
+        showToast('已调起系统安装器')
+      }
+    } catch (err) {
+      errorMsg.value = err?.message || '继续安装失败'
+      showToast(errorMsg.value)
+    } finally {
+      downloading.value = false
+    }
+  }
+
   function ignoreCurrentUpdate() {
     if (!updateInfo.value) return
     const cfg = getUpdaterConfig()
@@ -260,6 +284,7 @@ export function useAppUpdater() {
     initUpdater,
     checkForUpdate,
     startUpdate,
+    continueInstallApk,
     openInstallPermission,
     ignoreCurrentUpdate,
     closeUpdateModal,

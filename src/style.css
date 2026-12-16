@@ -178,6 +178,10 @@ input[type='number'] {
 .theme-dark .border-\[\#F4ECE1\] {
   border-color: #332c26;
 }
+/* 错误提示卡边框/文字在暗色下的柔和映射 */
+.theme-dark .border-\[\#F5CFCF\] {
+  border-color: #5a3333;
+}
 
 /* 语义底座 */
 .theme-dark .journal-paper {
@@ -217,7 +221,8 @@ input[type='number'] {
 .theme-dark .text-\[\#529471\] {
   color: #74b493;
 }
-.theme-dark .text-\[\#D95D5D\] {
+.theme-dark .text-\[\#D95D5D\],
+.theme-dark .text-\[\#C45050\] {
   color: #e5756a;
 }
 .theme-dark .text-\[\#406080\] {

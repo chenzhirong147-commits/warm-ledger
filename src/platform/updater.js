@@ -92,6 +92,42 @@ export function compareVersions(a, b) {
 }
 
 /**
+ * 为绝对 HTTP(S) 地址叠加国内加速前缀，已包含该前缀时不重复拼接
+ */
+export function applyMirrorPrefix(url, mirrorPrefix = '') {
+  const target = String(url || '').trim()
+  const rawPrefix = String(mirrorPrefix || '').trim()
+  if (!target || !rawPrefix) return target
+  if (!/^https?:\/\//i.test(target)) return target
+  const normalized = rawPrefix.replace(/\/+$/, '')
+  if (!normalized) return target
+  if (target === normalized || target.startsWith(normalized + '/')) return target
+  return `${normalized}/${target}`
+}
+
+/**
+ * 追加防缓存时间戳参数 _t，保留原有 query 与 hash
+ */
+export function withCacheBuster(url) {
+  const raw = String(url || '').trim()
+  if (!raw) return raw
+  const hashIdx = raw.indexOf('#')
+  const hash = hashIdx >= 0 ? raw.slice(hashIdx) : ''
+  const withoutHash = hashIdx >= 0 ? raw.slice(0, hashIdx) : raw
+  const queryIdx = withoutHash.indexOf('?')
+  const base = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash
+  const query = queryIdx >= 0 ? withoutHash.slice(queryIdx + 1) : ''
+  const params = query
+    ? query
+        .split('&')
+        .filter(Boolean)
+        .filter((p) => !/^_t=/.test(p))
+    : []
+  params.push(`_t=${Date.now()}`)
+  return `${base}?${params.join('&')}${hash}`
+}
+
+/**
  * 基于 update.json 所在目录解析资源地址，支持：
  * - 相对路径（与 update.json 同目录）
  * - 绝对地址（原样返回）
@@ -109,12 +145,8 @@ export function resolveAssetUrl(manifestUrl, assetPath, mirrorPrefix = '') {
     const baseDir = idx >= 0 ? base.slice(0, idx + 1) : base
     resolved = baseDir + asset.replace(/^\/+/, '')
   }
-  const prefix = String(mirrorPrefix || '').trim()
-  if (prefix && /^https?:\/\//i.test(resolved)) {
-    // 加速前缀仅作用于外链绝对地址
-    return `${prefix.replace(/\/+$/, '')}/${resolved}`
-  }
-  return resolved
+  // 加速前缀仅作用于外链绝对地址
+  return applyMirrorPrefix(resolved, mirrorPrefix)
 }
 
 // ===== 构建 / 版本信息 =====
@@ -180,17 +212,22 @@ export async function cleanupLegacyServiceWorker() {
 
 // ===== 清单拉取 =====
 
-export async function fetchManifest(url) {
+export async function fetchManifest(url, mirrorPrefix = '') {
+  // 清单请求同样走加速代理，并带防缓存时间戳穿透 CDN/代理缓存
+  const cleanUrl = applyMirrorPrefix(url, mirrorPrefix)
+  const requestUrl = withCacheBuster(cleanUrl)
   if (isNativeApp()) {
-    const res = await AppUpdater.fetchManifest({ url })
-    return { body: res?.body || '', baseUrl: res?.baseUrl || '' }
+    const res = await AppUpdater.fetchManifest({ url: requestUrl })
+    const baseIdx = cleanUrl.lastIndexOf('/')
+    const fallbackBase = baseIdx >= 0 ? cleanUrl.slice(0, baseIdx + 1) : cleanUrl
+    return { body: res?.body || '', baseUrl: res?.baseUrl || fallbackBase }
   }
   // Web 端降级：直接 fetch（需服务端允许 CORS）
-  const res = await fetch(url, { cache: 'no-store' })
+  const res = await fetch(requestUrl, { cache: 'no-store' })
   if (!res.ok) throw new Error(`更新清单请求失败（HTTP ${res.status}）`)
   const body = await res.text()
-  const baseIdx = url.lastIndexOf('/')
-  const baseUrl = baseIdx >= 0 ? url.slice(0, baseIdx + 1) : url
+  const baseIdx = cleanUrl.lastIndexOf('/')
+  const baseUrl = baseIdx >= 0 ? cleanUrl.slice(0, baseIdx + 1) : cleanUrl
   return { body, baseUrl }
 }
 
@@ -237,6 +274,17 @@ export async function openInstallPermissionSettings() {
   if (!isNativeApp()) return
   armAutoLockBypass()
   await AppUpdater.openInstallPermissionSettings()
+}
+
+/** 权限授权返回后复用已下载的 APK 直接调起安装器，避免重复下载 */
+export async function installDownloadedApk({ sha256 } = {}) {
+  if (!isNativeApp()) throw new Error('浏览器环境不支持应用内安装，请到 GitHub 下载安装包')
+  armAutoLockBypass()
+  return runWithoutAutoLock(() =>
+    AppUpdater.installDownloadedApk({
+      sha256: sha256 || ''
+    })
+  )
 }
 
 export function addDownloadProgressListener(callback) {
