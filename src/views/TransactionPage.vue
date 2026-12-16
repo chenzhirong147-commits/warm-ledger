@@ -1,11 +1,12 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown, Plus, X } from 'lucide-vue-next'
+import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown, Plus, X, Camera } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
 import { hapticLight, hapticSuccess } from '../platform/native'
+import { pickAndSaveReceipt, getReceiptUrl, deleteReceiptFile } from '../platform/receiptPhoto'
 import { getTodayStr, toDateStr } from '../utils/format'
 
 const route = useRoute()
@@ -17,6 +18,8 @@ const {
   expenseCategories,
   incomeCategories,
   templates,
+  accounts,
+  accountsEnabled,
   saveTransaction,
   deleteTransaction,
   getFrequentNotes
@@ -42,6 +45,46 @@ const datePickerOpen = ref(false)
 const isKeypadOpen = ref(false)
 const isNoteFocused = ref(false)
 const noteInputEl = ref(null)
+const accountId = ref('')
+const receiptPath = ref('')
+const receiptUrl = ref('')
+const receiptBusy = ref(false)
+const receiptPreviewOpen = ref(false)
+
+async function refreshReceiptPreview() {
+  if (!receiptPath.value) {
+    receiptUrl.value = ''
+    return
+  }
+  receiptUrl.value = await getReceiptUrl(receiptPath.value)
+}
+
+async function addReceipt(source = 'camera') {
+  if (receiptBusy.value) return
+  receiptBusy.value = true
+  try {
+    const path = await pickAndSaveReceipt(source)
+    if (!path) return
+    // 替换旧照片时清理旧文件
+    if (receiptPath.value && receiptPath.value !== path) {
+      deleteReceiptFile(receiptPath.value).catch(() => {})
+    }
+    receiptPath.value = path
+    await refreshReceiptPreview()
+    showToast('小票已保存到本地')
+  } catch (err) {
+    showToast(err.message || '小票保存失败')
+  } finally {
+    receiptBusy.value = false
+  }
+}
+
+function removeReceipt() {
+  if (receiptPath.value) deleteReceiptFile(receiptPath.value).catch(() => {})
+  receiptPath.value = ''
+  receiptUrl.value = ''
+  receiptPreviewOpen.value = false
+}
 
 // 历史常用标签（按使用频次取前 8，排除已选）
 const commonTags = computed(() => {
@@ -115,6 +158,9 @@ function initNewForm() {
   formTags.value = []
   tagInputOpen.value = false
   tagInput.value = ''
+  accountId.value = ''
+  receiptPath.value = ''
+  receiptUrl.value = ''
   expr.value = '0'
   isKeypadOpen.value = false
   isNoteFocused.value = false
@@ -127,6 +173,9 @@ function fillFromTx(tx) {
   date.value = tx.date
   note.value = tx.note || ''
   formTags.value = Array.isArray(tx.tags) ? [...tx.tags] : []
+  accountId.value = tx.accountId || ''
+  receiptPath.value = tx.receiptPath || ''
+  refreshReceiptPreview()
   expr.value = String(Number(tx.amount))
   isKeypadOpen.value = true
 }
@@ -298,7 +347,9 @@ async function pressSubmit() {
     categoryId: categoryId.value,
     date: date.value,
     note: note.value,
-    tags: formTags.value
+    tags: formTags.value,
+    accountId: accountId.value,
+    receiptPath: receiptPath.value
   })
   showToast(editingTx.value ? '账单已更新' : '记账成功')
   hapticSuccess()
@@ -327,12 +378,17 @@ async function saveAndContinue() {
     categoryId: categoryId.value,
     date: date.value,
     note: note.value,
-    tags: formTags.value
+    tags: formTags.value,
+    accountId: accountId.value,
+    receiptPath: receiptPath.value
   })
   showToast('记账成功，可继续记下一笔')
   hapticSuccess()
   note.value = ''
   expr.value = '0'
+  // 连续记账清空金额备注，小票保留已保存文件不重复使用
+  receiptPath.value = ''
+  receiptUrl.value = ''
   isKeypadOpen.value = true
 }
 
@@ -577,6 +633,56 @@ async function handleDelete() {
               +自定义
             </button>
           </div>
+
+          <!-- 多账户选择（启用多账户后显示） + 小票照片 -->
+          <div class="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <template v-if="accountsEnabled && accounts.length">
+              <button
+                v-for="a in accounts"
+                :key="a.id"
+                type="button"
+                class="shrink-0 px-2 py-0.5 rounded-full text-[11px] transition active:scale-95"
+                :class="
+                  accountId === a.id
+                    ? 'bg-[#3D352E] text-white font-medium'
+                    : 'bg-[#F5EFE6] text-[#6B5D52]'
+                "
+                @click="accountId = accountId === a.id ? '' : a.id"
+              >
+                {{ a.name }}
+              </button>
+            </template>
+
+            <!-- 小票照片 -->
+            <div class="ml-auto flex items-center gap-1 shrink-0">
+              <img
+                v-if="receiptUrl"
+                :src="receiptUrl"
+                class="w-8 h-8 rounded-lg object-cover border border-[#E6DACB]"
+                alt="小票"
+                @click="receiptPreviewOpen = true"
+              />
+              <button
+                v-if="receiptUrl"
+                type="button"
+                class="w-6 h-6 rounded-full bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center active:scale-95"
+                title="移除小票"
+                @click="removeReceipt"
+              >
+                <X :size="12" />
+              </button>
+              <button
+                v-else
+                type="button"
+                class="px-2 py-0.5 rounded-full text-[11px] bg-[#F5EFE6] text-[#6B5D52] inline-flex items-center gap-1 active:scale-95"
+                :disabled="receiptBusy"
+                @click="addReceipt()"
+              >
+                <Camera :size="12" />
+                {{ receiptBusy ? '保存中…' : '小票' }}
+              </button>
+            </div>
+          </div>
         </div>
 
         <!-- 内置计算器数字键盘（输入备注时自动收起，避免与手机系统输入法抢占屏幕） -->
@@ -639,6 +745,25 @@ async function handleDelete() {
       @select="(val) => (date = val)"
       @close="datePickerOpen = false"
     />
+
+    <!-- 小票照片全屏预览 -->
+    <Teleport to="body">
+      <div
+        v-if="receiptPreviewOpen && receiptUrl"
+        class="fixed inset-0 z-[75] bg-black/80 flex items-center justify-center p-4"
+        @click.self="receiptPreviewOpen = false"
+      >
+        <img :src="receiptUrl" class="max-w-full max-h-full rounded-2xl object-contain" alt="小票预览" />
+        <button
+          type="button"
+          class="absolute top-5 right-5 w-9 h-9 rounded-full bg-white/20 text-white flex items-center justify-center active:scale-95"
+          aria-label="关闭预览"
+          @click="receiptPreviewOpen = false"
+        >
+          <X :size="18" />
+        </button>
+      </div>
+    </Teleport>
   </div>
 </template>
 

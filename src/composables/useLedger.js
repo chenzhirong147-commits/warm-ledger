@@ -1,6 +1,7 @@
 import { ref, computed } from 'vue'
 import { storage, ensureSeedData } from '../db/storage'
 import { syncRecurringNotifications } from '../platform/notifications'
+import { deleteReceiptFile } from '../platform/receiptPhoto'
 import { getCurrentMonthStr, getTodayStr, getDaysInMonth, toDateStr } from '../utils/format'
 
 const initialized = ref(false)
@@ -9,9 +10,31 @@ const categories = ref([])
 const budgets = ref([])
 const templates = ref([])
 const recurringRules = ref([])
+const accounts = ref([])
+const accountsEnabled = ref(readAccountsEnabled())
 const toastMessage = ref('')
 const toastAction = ref(null) // { label: string, handler: () => void }
 let toastTimer = null
+
+const ACCOUNTS_FLAG_KEY = 'warm_ledger_accounts_enabled_v1'
+const ACCOUNTS_SEED_KEY = 'warm_ledger_accounts_seeded_v1'
+
+// 内置 5 个默认账户（微信 / 支付宝 / 现金 / 储蓄卡 / 信用卡）
+const DEFAULT_ACCOUNTS = [
+  { id: 'acc_wechat', name: '微信零钱', type: 'wallet', initialBalance: 0, icon: 'more', color: '#5BA871', sortOrder: 1 },
+  { id: 'acc_alipay', name: '支付宝余额', type: 'wallet', initialBalance: 0, icon: 'more', color: '#5B84B1', sortOrder: 2 },
+  { id: 'acc_cash', name: '现金', type: 'cash', initialBalance: 0, icon: 'more', color: '#C7923E', sortOrder: 3 },
+  { id: 'acc_debit', name: '储蓄卡', type: 'debit', initialBalance: 0, icon: 'more', color: '#529471', sortOrder: 4 },
+  { id: 'acc_credit', name: '信用卡', type: 'credit', initialBalance: 0, icon: 'more', color: '#D95D5D', sortOrder: 5 }
+]
+
+function readAccountsEnabled() {
+  try {
+    return localStorage.getItem(ACCOUNTS_FLAG_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 export function showToast(msg, action = null, duration = null) {
   toastMessage.value = msg
@@ -53,13 +76,18 @@ async function reloadRecurringRules() {
   recurringRules.value = await storage.getRecurringRules()
 }
 
+async function reloadAccounts() {
+  accounts.value = await storage.getAccounts()
+}
+
 async function reloadAll() {
   await Promise.all([
     reloadTransactions(),
     reloadCategories(),
     reloadBudgets(),
     reloadTemplates(),
-    reloadRecurringRules()
+    reloadRecurringRules(),
+    reloadAccounts()
   ])
   // 覆盖初始化与备份恢复后的场景：按最新周期规则重排系统提醒（Web 端 no-op）
   syncRecurringNotifications(recurringRules.value).catch(() => {})
@@ -69,6 +97,12 @@ export function useLedger() {
   async function init() {
     if (initialized.value) return
     await ensureSeedData()
+    // 首次初始化默认账户（仅多账户启用后展示，不影响单账本界面）
+    if (!localStorage.getItem(ACCOUNTS_SEED_KEY)) {
+      const existing = await storage.getAccounts()
+      if (!existing.length) await storage.bulkPutAccounts(DEFAULT_ACCOUNTS)
+      localStorage.setItem(ACCOUNTS_SEED_KEY, '1')
+    }
     await reloadAll()
     initialized.value = true
   }
@@ -103,6 +137,69 @@ export function useLedger() {
     }
     return map
   })
+
+  // ===== 多账户与资产 =====
+
+  const accountMap = computed(() => new Map(accounts.value.map((a) => [a.id, a])))
+
+  // 每个账户当前余额 = 初始余额 + 收入 - 支出（转账同时扣减转出、增加转入）
+  const accountBalances = computed(() => {
+    const map = new Map(accounts.value.map((a) => [a.id, Number(a.initialBalance) || 0]))
+    for (const tx of transactions.value) {
+      const amt = Number(tx.amount) || 0
+      if (tx.type === 'income') {
+        if (map.has(tx.accountId)) map.set(tx.accountId, map.get(tx.accountId) + amt)
+      } else if (tx.type === 'expense') {
+        if (map.has(tx.accountId)) map.set(tx.accountId, map.get(tx.accountId) - amt)
+      } else if (tx.type === 'transfer') {
+        if (map.has(tx.accountId)) map.set(tx.accountId, map.get(tx.accountId) - amt)
+        if (map.has(tx.toAccountId)) map.set(tx.toAccountId, map.get(tx.toAccountId) + amt)
+      }
+    }
+    return map
+  })
+
+  const totalAssets = computed(() =>
+    Array.from(accountBalances.value.values()).reduce((sum, v) => sum + v, 0)
+  )
+
+  function setAccountsEnabled(enabled) {
+    accountsEnabled.value = Boolean(enabled)
+    try {
+      localStorage.setItem(ACCOUNTS_FLAG_KEY, enabled ? '1' : '0')
+    } catch {
+      // ignore
+    }
+  }
+
+  async function saveAccount(account) {
+    const id = account.id || `acc_${Date.now()}`
+    const existing = accounts.value.find((a) => a.id === id)
+    const sortOrder = existing
+      ? existing.sortOrder
+      : accounts.value.length
+        ? Math.max(...accounts.value.map((a) => a.sortOrder || 0)) + 1
+        : 1
+    await storage.putAccount({
+      id,
+      name: (account.name || '').trim().slice(0, 12) || '未命名账户',
+      type: account.type || 'wallet',
+      initialBalance: Math.round(Number(account.initialBalance || 0) * 100) / 100,
+      icon: account.icon || 'more',
+      color: account.color || '#D97757',
+      sortOrder
+    })
+    await reloadAccounts()
+  }
+
+  async function deleteAccount(id) {
+    const used = transactions.value.some((tx) => tx.accountId === id || tx.toAccountId === id)
+    if (used) {
+      throw new Error('该账户下已有账单记录，无法删除')
+    }
+    await storage.deleteAccount(id)
+    await reloadAccounts()
+  }
 
   // 计算到期未处理的周期账单提醒
   const pendingRecurring = computed(() => {
@@ -148,7 +245,10 @@ async function saveTransaction(payload) {
       createdAt: payload.createdAt || Date.now(),
       tags: cleanTags(payload.tags),
       externalId: payload.externalId || '',
-      txTime: payload.txTime || ''
+      txTime: payload.txTime || '',
+      accountId: payload.accountId || '',
+      toAccountId: payload.toAccountId || '',
+      receiptPath: payload.receiptPath || ''
     }
     if (payload.id) {
       await storage.putTransaction({ ...record, id: payload.id })
@@ -181,6 +281,8 @@ async function saveTransaction(payload) {
     if (!existing) return
     await storage.deleteTransaction(id)
     await reloadTransactions()
+    // 同步清理本地小票文件，避免残留垃圾
+    if (existing.receiptPath) deleteReceiptFile(existing.receiptPath).catch(() => {})
 
     if (withUndo) {
       showToast(
@@ -458,6 +560,7 @@ async function saveTransaction(payload) {
       if (!tx) continue
       originals.push(tx)
       await storage.deleteTransaction(id)
+      if (tx.receiptPath) deleteReceiptFile(tx.receiptPath).catch(() => {})
     }
     await reloadTransactions()
 
@@ -514,6 +617,14 @@ async function saveTransaction(payload) {
     seedDemoData,
     clearAllTransactions,
     bulkUpdateTransactions,
-    bulkDeleteTransactions
+    bulkDeleteTransactions,
+    accounts,
+    accountsEnabled,
+    accountMap,
+    accountBalances,
+    totalAssets,
+    setAccountsEnabled,
+    saveAccount,
+    deleteAccount
   }
 }

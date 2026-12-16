@@ -53,16 +53,17 @@ const dexieBackend = {
 
   // 备份 / 恢复（Dexie 事务保证原子性）
   getAllData: async () => {
-    const [transactions, categories, budgets, templates, recurringRules] = await Promise.all([
+    const [transactions, categories, budgets, templates, recurringRules, accounts] = await Promise.all([
       db.transactions.toArray(),
       db.categories.toArray(),
       db.budgets.toArray(),
       db.templates.toArray(),
-      db.recurringRules.toArray()
+      db.recurringRules.toArray(),
+      db.accounts.toArray()
     ])
-    return { transactions, categories, budgets, templates, recurringRules }
+    return { transactions, categories, budgets, templates, recurringRules, accounts }
   },
-  replaceAllData: async ({ transactions, categories, budgets, templates, recurringRules }) => {
+  replaceAllData: async ({ transactions, categories, budgets, templates, recurringRules, accounts }) => {
     await db.transaction(
       'rw',
       db.transactions,
@@ -70,20 +71,34 @@ const dexieBackend = {
       db.budgets,
       db.templates,
       db.recurringRules,
+      db.accounts,
       async () => {
         await db.transactions.clear()
         await db.categories.clear()
         await db.budgets.clear()
         await db.templates.clear()
         await db.recurringRules.clear()
+        await db.accounts.clear()
         if (categories?.length) await db.categories.bulkPut(categories)
         if (transactions?.length) await db.transactions.bulkPut(transactions)
         if (budgets?.length) await db.budgets.bulkPut(budgets)
         if (templates?.length) await db.templates.bulkPut(templates)
         if (recurringRules?.length) await db.recurringRules.bulkPut(recurringRules)
+        if (accounts?.length) await db.accounts.bulkPut(accounts)
       }
     )
-  }
+  },
+
+  // ----- accounts（多账户资产） -----
+  getAccounts: () => db.accounts.orderBy('sortOrder').toArray(),
+  putAccount: (record) => db.accounts.put(record),
+  bulkPutAccounts: (records) => db.accounts.bulkPut(records),
+  deleteAccount: (id) => db.accounts.delete(id),
+
+  // ----- receipts（Web 端小票照片，Native 端走文件系统） -----
+  putReceipt: (path, blob) => db.receipts.put({ path, blob }),
+  getReceipt: (path) => db.receipts.get(path),
+  deleteReceipt: (path) => db.receipts.delete(path)
 }
 
 const STORAGE_METHODS = [
@@ -120,6 +135,13 @@ const STORAGE_METHODS = [
   'deleteRecurringRule',
   'countRecurringRules',
   'countRulesByCategory',
+  'getAccounts',
+  'putAccount',
+  'bulkPutAccounts',
+  'deleteAccount',
+  'putReceipt',
+  'getReceipt',
+  'deleteReceipt',
   'getAllData',
   'replaceAllData'
 ]

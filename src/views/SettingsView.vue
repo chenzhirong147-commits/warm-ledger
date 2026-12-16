@@ -23,7 +23,8 @@ import {
   BellRing,
   Sun,
   Moon,
-  MonitorSmartphone
+  MonitorSmartphone,
+  Wallet
 } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import CategoryPickerModal from '../components/CategoryPickerModal.vue'
@@ -62,7 +63,14 @@ const {
   saveRecurringRule,
   deleteRecurringRule,
   seedDemoData,
-  clearAllTransactions
+  clearAllTransactions,
+  accounts,
+  accountsEnabled,
+  accountBalances,
+  totalAssets,
+  setAccountsEnabled,
+  saveAccount,
+  deleteAccount
 } = useLedger()
 
 const {
@@ -91,6 +99,40 @@ const nativeEnv = isNativeApp()
 
 // 暖昼 / 暖夜主题
 const { themeMode, setThemeMode } = useTheme()
+
+// ===== 多账户与资产管理 =====
+function toggleAccountsEnabled() {
+  const next = !accountsEnabled.value
+  setAccountsEnabled(next)
+  showToast(next ? '已启用多账户资产（记账页可选择账户）' : '已关闭多账户，回到极简单账本')
+}
+
+const editingAccountId = ref('')
+const accountForm = ref({ id: '', name: '', initialBalance: '' })
+
+function openAccountEdit(acc) {
+  editingAccountId.value = acc.id
+  accountForm.value = { id: acc.id, name: acc.name, initialBalance: String(acc.initialBalance || 0) }
+}
+
+async function submitAccountEdit() {
+  if (!accountForm.value.name.trim()) {
+    showToast('请输入账户名称')
+    return
+  }
+  await saveAccount(accountForm.value)
+  editingAccountId.value = ''
+  showToast('账户已更新')
+}
+
+async function removeAccount(acc) {
+  try {
+    await deleteAccount(acc.id)
+    showToast('账户已删除')
+  } catch (err) {
+    showToast(err.message || '删除失败')
+  }
+}
 const reminderEnabled = ref(false)
 const reminderHour = ref(21)
 const reminderMinute = ref(0)
@@ -1400,6 +1442,97 @@ useBackClose(confirmOpen, closeConfirm)
             </div>
           </button>
         </div>
+      </div>
+
+      <!-- 多账户与资产（可选开关，默认关闭保持极简单账本） -->
+      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <Wallet :size="15" class="text-[#D97757]" />
+            <h2 class="text-sm font-bold text-[#3D352E]">多账户与资产</h2>
+          </div>
+          <button
+            class="px-3 py-1 rounded-full text-[11px] font-semibold active:scale-95 transition"
+            :class="accountsEnabled ? 'bg-[#E9F5EE] text-[#529471]' : 'bg-[#D97757] text-white'"
+            @click="toggleAccountsEnabled"
+          >
+            {{ accountsEnabled ? '已开启' : '开启' }}
+          </button>
+        </div>
+        <p class="text-xs text-[#8C7E72] leading-relaxed">
+          启用后记账页可选择付款账户，首页展示各账户余额与总资产；关闭时完全保持单账本极简界面。
+        </p>
+
+        <template v-if="accountsEnabled">
+          <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-[#FAF5EE] text-xs">
+            <span class="text-[#8C7E72]">当前总资产</span>
+            <span class="font-bold num-font" :class="totalAssets >= 0 ? 'text-[#3D352E]' : 'text-[#D95D5D]'">
+              ¥{{ formatMoney(Math.abs(totalAssets)) }}
+            </span>
+          </div>
+
+          <div class="space-y-1.5">
+            <div v-for="acc in accounts" :key="acc.id" class="px-3 py-2 rounded-xl bg-[#FAF5EE]">
+              <div v-if="editingAccountId !== acc.id" class="flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-xs font-semibold text-[#3D352E] truncate">{{ acc.name }}</div>
+                  <div class="text-[11px] num-font text-[#8C7E72]">
+                    ¥{{ formatMoney(accountBalances.get(acc.id) || 0) }}
+                  </div>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button
+                    class="w-7 h-7 rounded-lg bg-[#FFFDF9] text-[#7A6C60] flex items-center justify-center"
+                    title="编辑账户"
+                    @click="openAccountEdit(acc)"
+                  >
+                    <Pencil :size="13" />
+                  </button>
+                  <button
+                    class="w-7 h-7 rounded-lg bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center"
+                    title="删除账户"
+                    @click="removeAccount(acc)"
+                  >
+                    <Trash2 :size="13" />
+                  </button>
+                </div>
+              </div>
+
+              <!-- 编辑表单：名称 + 初始余额 -->
+              <div v-else class="space-y-2">
+                <div class="grid grid-cols-2 gap-2">
+                  <input
+                    v-model="accountForm.name"
+                    maxlength="12"
+                    placeholder="账户名称"
+                    class="px-2.5 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+                  />
+                  <input
+                    v-model="accountForm.initialBalance"
+                    type="number"
+                    inputmode="decimal"
+                    placeholder="初始余额"
+                    class="px-2.5 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757] num-font"
+                  />
+                </div>
+                <div class="flex justify-end gap-1.5">
+                  <button
+                    class="px-3 py-1 rounded-lg bg-[#EAE0D3] text-[11px] text-[#6B5D52]"
+                    @click="editingAccountId = ''"
+                  >
+                    取消
+                  </button>
+                  <button
+                    class="px-3 py-1 rounded-lg bg-[#D97757] text-white text-[11px] font-semibold"
+                    @click="submitAccountEdit"
+                  >
+                    保存
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </template>
       </div>
 
       <!-- 外观主题 -->

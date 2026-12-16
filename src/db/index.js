@@ -21,3 +21,16 @@ db.version(2)
     recurringRules: '++id, enabled, dayOfMonth'
   })
   .upgrade(() => {})
+
+// v3：新增 accounts（多账户资产）与 receipts（Web 端小票照片 Blob 存储）
+db.version(3)
+  .stores({
+    transactions: '++id, type, categoryId, date, createdAt, externalId',
+    categories: 'id, type, sortOrder',
+    budgets: 'id, scope, categoryId',
+    templates: '++id, sortOrder',
+    recurringRules: '++id, enabled, dayOfMonth',
+    accounts: 'id, sortOrder',
+    receipts: 'path'
+  })
+  .upgrade(() => {})

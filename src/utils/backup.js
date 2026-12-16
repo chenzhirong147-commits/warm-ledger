@@ -132,6 +132,13 @@ function sanitizeBackupData(raw) {
         txTime: normalizeTxTime(tx.txTime)
       }
       if (Number.isInteger(tx.id) && tx.id > 0) clean.id = tx.id
+      clean.tags = Array.isArray(tx.tags)
+        ? tx.tags.map((t) => String(t).trim().replace(/^#/, '').slice(0, 12)).filter(Boolean).slice(0, 8)
+        : []
+      clean.accountId = typeof tx.accountId === 'string' ? tx.accountId : ''
+      clean.toAccountId = typeof tx.toAccountId === 'string' ? tx.toAccountId : ''
+      if (tx.type === 'transfer') clean.type = 'transfer'
+      clean.receiptPath = '' // 小票照片为设备本地文件，不随 JSON 备份迁移
       return clean
     })
 
@@ -179,12 +186,27 @@ function sanitizeBackupData(raw) {
       return clean
     })
 
+  // 多账户（可选，旧备份无此字段时为空数组）
+  const rawAccounts = Array.isArray(raw.accounts) ? raw.accounts : []
+  const accounts = rawAccounts
+    .filter((a) => a && typeof a.id === 'string' && a.id.trim() && typeof a.name === 'string' && a.name.trim())
+    .map((a, idx) => ({
+      id: a.id.trim(),
+      name: a.name.trim().slice(0, 12),
+      type: typeof a.type === 'string' ? a.type : 'wallet',
+      initialBalance: Number.isFinite(Number(a.initialBalance)) ? Number(a.initialBalance) : 0,
+      icon: typeof a.icon === 'string' ? a.icon : 'more',
+      color: typeof a.color === 'string' ? a.color : '#D97757',
+      sortOrder: Number.isFinite(Number(a.sortOrder)) ? Number(a.sortOrder) : idx + 1
+    }))
+
   return {
     categories: finalCategories,
     transactions,
     budgets,
     templates,
-    recurringRules
+    recurringRules,
+    accounts
   }
 }
 
@@ -206,10 +228,10 @@ export async function importJsonBackup(file, mode = 'merge') {
     throw new Error('无法识别该备份文件，请使用本应用导出的 JSON 备份')
   }
 
-  const { categories, transactions, budgets, templates, recurringRules } = sanitizeBackupData(parsed.data)
+  const { categories, transactions, budgets, templates, recurringRules, accounts } = sanitizeBackupData(parsed.data)
 
   if (mode === 'overwrite') {
-    await storage.replaceAllData({ categories, transactions, budgets, templates, recurringRules })
+    await storage.replaceAllData({ categories, transactions, budgets, templates, recurringRules, accounts })
 
     return {
       mode: 'overwrite',
@@ -229,6 +251,12 @@ export async function importJsonBackup(file, mode = 'merge') {
   const existingBudgets = existingData.budgets
   const existingTpls = existingData.templates
   const existingRules = existingData.recurringRules
+  const existingAccounts = existingData.accounts || []
+
+  // 合并缺失账户（不影响现有账户余额）
+  const accountIdSet = new Set(existingAccounts.map((a) => a.id))
+  const newAccounts = accounts.filter((a) => !accountIdSet.has(a.id))
+  if (newAccounts.length) await storage.bulkPutAccounts(newAccounts)
 
   const catIdSet = new Set(existingCats.map((c) => c.id))
   const newCats = categories.filter((c) => !catIdSet.has(c.id))

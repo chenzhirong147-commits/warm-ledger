@@ -61,6 +61,15 @@ CREATE TABLE IF NOT EXISTS recurringRules (
   enabled INTEGER DEFAULT 1,
   lastProcessedMonth TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS accounts (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  type TEXT DEFAULT 'cash',
+  initialBalance REAL DEFAULT 0,
+  icon TEXT DEFAULT 'more',
+  color TEXT DEFAULT '#D97757',
+  sortOrder INTEGER DEFAULT 0
+);
 `
 
 let readyPromise = null
@@ -200,7 +209,7 @@ function normalizeValue(col, v) {
     if (col === 'icon' || col === 'color' || col === 'bg') {
       return col === 'icon' ? 'more' : col === 'color' ? '#D97757' : '#FCEEE8'
     }
-    if (col === 'createdAt' || col === 'sortOrder' || col === 'dayOfMonth') return 0
+    if (col === 'createdAt' || col === 'sortOrder' || col === 'dayOfMonth' || col === 'initialBalance') return 0
     return null
   }
   return v
@@ -222,6 +231,10 @@ export const CAT_COLS = ['name', 'type', 'icon', 'color', 'bg', 'sortOrder']
 export const BUDGET_COLS = ['scope', 'categoryId', 'amount']
 export const TPL_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'sortOrder']
 export const RULE_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'dayOfMonth', 'enabled', 'lastProcessedMonth']
+export const ACCOUNT_COLS = ['name', 'type', 'initialBalance', 'icon', 'color', 'sortOrder']
+
+// Native 端小票照片走文件系统，这里只做接口对称的内存兜底
+const receiptFallback = new Map()
 
 /** 单事务批量写入（千条级导入数十倍提速，失败自动回滚） */
 async function executeSetAtomic(items) {
@@ -366,16 +379,42 @@ export const sqliteBackend = {
     return countRows('recurringRules', 'WHERE categoryId = ?', [categoryId])
   },
 
+  // ----- accounts（多账户资产） -----
+  async getAccounts() {
+    return query('SELECT * FROM accounts ORDER BY sortOrder ASC')
+  },
+  async putAccount(record) {
+    await bulkInsertSet('accounts', [record], ACCOUNT_COLS)
+  },
+  async bulkPutAccounts(records) {
+    await bulkInsertSet('accounts', records, ACCOUNT_COLS)
+  },
+  async deleteAccount(id) {
+    await run('DELETE FROM accounts WHERE id = ?', [id])
+  },
+
+  // ----- receipts（Native 端照片保存在文件系统，这里仅为接口对称保留占位） -----
+  async putReceipt(path, blob) {
+    receiptFallback.set(path, blob)
+  },
+  async getReceipt(path) {
+    return receiptFallback.get(path)
+  },
+  async deleteReceipt(path) {
+    receiptFallback.delete(path)
+  },
+
   // ----- 备份 / 恢复 -----
   async getAllData() {
-    const [transactions, categories, budgets, templates, recurringRules] = await Promise.all([
+    const [transactions, categories, budgets, templates, recurringRules, accounts] = await Promise.all([
       this.getTransactionsByDateDesc(),
       this.getCategoriesByOrder(),
       this.getBudgets(),
       this.getTemplatesByOrder(),
-      this.getRecurringRules()
+      this.getRecurringRules(),
+      this.getAccounts()
     ])
-    return { transactions, categories, budgets, templates, recurringRules }
+    return { transactions, categories, budgets, templates, recurringRules, accounts }
   },
   /** 全量覆盖：清空 + 重写在单个事务内，失败自动回滚，绝不丢数据 */
   async replaceAllData(data) {
@@ -388,18 +427,20 @@ export const sqliteBackend = {
  * 注意：Android 原生 Database.java 强取 row.getJSONArray("values")，
  * 因此每条语句必须显式携带 values 数组（空语句也要 values: []），否则抛 JSONException。
  */
-export function buildReplaceAllSet({ transactions, categories, budgets, templates, recurringRules }) {
+export function buildReplaceAllSet({ transactions, categories, budgets, templates, recurringRules, accounts }) {
   return [
     { statement: 'DELETE FROM transactions', values: [] },
     { statement: 'DELETE FROM categories', values: [] },
     { statement: 'DELETE FROM budgets', values: [] },
     { statement: 'DELETE FROM templates', values: [] },
     { statement: 'DELETE FROM recurringRules', values: [] },
+    { statement: 'DELETE FROM accounts', values: [] },
     ...(categories || []).map((r) => buildSetItem('categories', r, CAT_COLS)),
     ...(transactions || []).map((r) => buildSetItem('transactions', r, TX_COLS)),
     ...(budgets || []).map((r) => buildSetItem('budgets', r, BUDGET_COLS)),
     ...(templates || []).map((r) => buildSetItem('templates', r, TPL_COLS)),
-    ...(recurringRules || []).map((r) => buildSetItem('recurringRules', r, RULE_COLS))
+    ...(recurringRules || []).map((r) => buildSetItem('recurringRules', r, RULE_COLS)),
+    ...(accounts || []).map((r) => buildSetItem('accounts', r, ACCOUNT_COLS))
   ]
 }
 

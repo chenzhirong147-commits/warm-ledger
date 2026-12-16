@@ -20,7 +20,8 @@ import {
   ListChecks,
   Trash2,
   Tag,
-  FolderPen
+  FolderPen,
+  Wallet
 } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
@@ -56,7 +57,11 @@ const {
   deleteTransaction,
   seedDemoData,
   bulkUpdateTransactions,
-  bulkDeleteTransactions
+  bulkDeleteTransactions,
+  accountsEnabled,
+  accounts,
+  accountBalances,
+  totalAssets
 } = useLedger()
 
 const { enabled: lockEnabled, lockNow } = usePrivacyLock()
@@ -531,6 +536,37 @@ function onItemTouchEnd() {
               :class="budgetPercent > 100 ? 'bg-[#FFE082]' : 'bg-white'"
               :style="{ width: `${Math.min(budgetPercent, 100)}%` }"
             />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 资产总览卡片（启用多账户后显示） -->
+    <div
+      v-if="accountsEnabled && accounts.length"
+      class="journal-card rounded-[22px] p-4 space-y-2.5"
+    >
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-1.5">
+          <Wallet :size="14" class="text-[#D97757]" />
+          <span class="text-xs font-semibold text-[#3D352E]">总资产</span>
+        </div>
+        <span
+          class="text-base font-bold num-font"
+          :class="totalAssets >= 0 ? 'text-[#3D352E]' : 'text-[#D95D5D]'"
+        >
+          {{ totalAssets >= 0 ? '¥' : '-¥' }}{{ formatMoney(Math.abs(totalAssets)) }}
+        </span>
+      </div>
+      <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+        <div
+          v-for="a in accounts"
+          :key="a.id"
+          class="shrink-0 px-3 py-1.5 rounded-2xl bg-[#FAF5EE] min-w-[92px]"
+        >
+          <div class="text-[10px] text-[#9A8B7E] truncate">{{ a.name }}</div>
+          <div class="text-xs font-semibold num-font text-[#3D352E] mt-0.5">
+            ¥{{ formatMoney(accountBalances.get(a.id) || 0) }}
           </div>
         </div>
       </div>
