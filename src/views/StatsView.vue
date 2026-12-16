@@ -11,10 +11,12 @@ import {
   ChevronUp,
   Calendar,
   TrendingUp,
-  TrendingDown
+  TrendingDown,
+  Sparkles
 } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
+import ReportPosterModal from '../components/ReportPosterModal.vue'
 import { useLedger } from '../composables/useLedger'
 import {
   formatMoney,
@@ -592,12 +594,67 @@ watch(
     renderCharts()
   }
 )
+
+// ===== 手账总结海报 =====
+const posterOpen = ref(false)
+
+function computeStreakDays() {
+  const dates = new Set(transactions.value.map((t) => t.date))
+  if (!dates.size) return 0
+  const key = (dt) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+  const cursor = new Date()
+  if (!dates.has(key(cursor))) {
+    cursor.setDate(cursor.getDate() - 1)
+    if (!dates.has(key(cursor))) return 0
+  }
+  let streak = 0
+  while (dates.has(key(cursor))) {
+    streak++
+    cursor.setDate(cursor.getDate() - 1)
+  }
+  return streak
+}
+
+const posterReport = computed(() => {
+  const list = periodAllTransactions.value
+  const expenseList = list.filter((tx) => tx.type === 'expense')
+  const maxTx = expenseList.reduce(
+    (m, tx) => (!m || Number(tx.amount) > Number(m.amount) ? tx : m),
+    null
+  )
+  // 海报固定展示支出 Top 3（不受当前 statMode 影响）
+  const catAgg = new Map()
+  for (const tx of expenseList) {
+    const prev = catAgg.get(tx.categoryId) || 0
+    catAgg.set(tx.categoryId, prev + Number(tx.amount))
+  }
+  const topCategories = Array.from(catAgg.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([catId, amount]) => {
+      const cat = categoryMap.value.get(catId) || { name: '未分类', color: '#8C7E72' }
+      return { name: cat.name, color: cat.color, amount }
+    })
+
+  return {
+    title: periodMode.value === 'year' ? `${selectedYear.value} 年度手账总结` : `${periodLabel.value} 手账总结`,
+    periodLabel: periodLabel.value,
+    expense: periodExpense.value,
+    income: periodIncome.value,
+    balance: periodIncome.value - periodExpense.value,
+    count: list.length,
+    topCategories,
+    maxSingle: maxTx ? { amount: maxTx.amount, note: maxTx.note, date: maxTx.date } : null,
+    streakDays: computeStreakDays()
+  }
+})
 </script>
 
 <template>
   <div class="px-4 pt-4 pb-6 space-y-4">
     <!-- 顶部周期控制栏 -->
-    <div class="flex items-center justify-between gap-2">
+    <div class="flex items-center justify-between gap-2 flex-wrap">
       <div class="inline-flex p-1 rounded-full journal-segment">
         <button
           v-for="m in [
@@ -633,6 +690,19 @@ watch(
         </button>
       </div>
     </div>
+
+    <!-- 生成手账总结海报入口 -->
+    <button
+      type="button"
+      class="w-full flex items-center justify-between px-3.5 py-2.5 rounded-2xl bg-[#FCEEE8]/75 border border-[#EBC9B8] active:bg-[#F7DFD3] transition"
+      @click="posterOpen = true"
+    >
+      <div class="flex items-center gap-2">
+        <Sparkles :size="15" class="text-[#D97757]" />
+        <span class="text-xs font-semibold text-[#3D352E]">{{ periodLabel }} 手账总结海报</span>
+      </div>
+      <span class="text-[11px] font-semibold text-[#D97757]">生成分享 →</span>
+    </button>
 
     <!-- 自定义日期区间选择条 -->
     <div v-if="periodMode === 'custom'" class="journal-card rounded-2xl p-2.5 flex items-center gap-2">
@@ -944,6 +1014,13 @@ watch(
       :title="rangePickerTarget === 'start' ? '选择开始日期' : '选择结束日期'"
       @select="onSelectRangeDate"
       @close="rangePickerTarget = ''"
+    />
+
+    <!-- 手账总结海报弹窗 -->
+    <ReportPosterModal
+      :open="posterOpen"
+      :report="posterReport"
+      @close="posterOpen = false"
     />
   </div>
 </template>

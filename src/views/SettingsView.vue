@@ -24,7 +24,8 @@ import {
   Sun,
   Moon,
   MonitorSmartphone,
-  Wallet
+  Wallet,
+  Cloud
 } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
 import CategoryPickerModal from '../components/CategoryPickerModal.vue'
@@ -34,12 +35,19 @@ import { ICON_OPTIONS, COLOR_PRESETS } from '../constants/icons'
 import { useLedger, showToast } from '../composables/useLedger'
 import { usePrivacyLock, armAutoLockBypass } from '../composables/usePrivacyLock'
 import { useBackClose } from '../composables/useBackClose'
-import { exportJsonBackup, importJsonBackup, exportCsvBills, getLastBackupAt } from '../utils/backup'
+import { exportJsonBackup, importJsonBackup, exportCsvBills, getLastBackupAt, markBackupDone } from '../utils/backup'
 import { parseBillFile } from '../utils/billImporter'
 import { formatMoney } from '../utils/format'
 import { isBiometricAvailable } from '../platform/biometric'
 import { isNativeApp } from '../platform/native'
 import { useTheme } from '../composables/useTheme'
+import {
+  getWebdavConfig,
+  saveWebdavConfig,
+  testWebdavConnection,
+  uploadEncryptedBackup,
+  downloadEncryptedBackup
+} from '../platform/webdav'
 import {
   ensureNotificationPermission,
   getDailyReminderConfig,
@@ -131,6 +139,72 @@ async function removeAccount(acc) {
     showToast('账户已删除')
   } catch (err) {
     showToast(err.message || '删除失败')
+  }
+}
+
+// ===== WebDAV 端到端加密云备份（支持坚果云） =====
+const davCfg = ref(getWebdavConfig())
+const davPassphrase = ref(davCfg.value.passphrase || '')
+const davRememberPass = ref(davCfg.value.savePassphrase)
+const davBusy = ref('') // '' | 'test' | 'upload' | 'download'
+
+function persistDavCfg() {
+  saveWebdavConfig({
+    ...davCfg.value,
+    savePassphrase: davRememberPass.value,
+    passphrase: davRememberPass.value ? davPassphrase.value : ''
+  })
+}
+
+async function handleDavTest() {
+  if (davBusy.value) return
+  davBusy.value = 'test'
+  try {
+    persistDavCfg()
+    await testWebdavConnection(davCfg.value)
+    showToast('WebDAV 连接成功')
+  } catch (err) {
+    showToast(err.message || '连接失败')
+  } finally {
+    davBusy.value = ''
+  }
+}
+
+async function handleDavUpload() {
+  if (davBusy.value) return
+  if (davPassphrase.value.length < 4) {
+    showToast('请先设置至少 4 位加密口令')
+    return
+  }
+  davBusy.value = 'upload'
+  try {
+    persistDavCfg()
+    await uploadEncryptedBackup(davCfg.value, davPassphrase.value)
+    markBackupDone()
+    lastBackupLabel.value = formatBackupTime(getLastBackupAt())
+    showToast('已加密上传到 WebDAV 云端')
+  } catch (err) {
+    showToast(err.message || '上传失败')
+  } finally {
+    davBusy.value = ''
+  }
+}
+
+async function handleDavDownload() {
+  if (davBusy.value) return
+  davBusy.value = 'download'
+  try {
+    persistDavCfg()
+    const text = await downloadEncryptedBackup(davCfg.value, davPassphrase.value)
+    // 复用现有 JSON 合并去重逻辑
+    const file = new File([text], 'webdav-backup.json', { type: 'application/json' })
+    const res = await importJsonBackup(file, 'merge')
+    await reloadAll()
+    showToast(`云端拉取成功：新增 ${res.added} 条，跳过重复 ${res.skipped} 条`)
+  } catch (err) {
+    showToast(err.message || '拉取失败')
+  } finally {
+    davBusy.value = ''
   }
 }
 const reminderEnabled = ref(false)
@@ -1440,6 +1514,79 @@ useBackClose(confirmOpen, closeConfirm)
                 <div class="text-[11px] text-[#9A8B7E]">UTF-8 编码，Excel / WPS 直接打开不乱码</div>
               </div>
             </div>
+          </button>
+        </div>
+      </div>
+
+      <!-- WebDAV 端到端加密云备份（支持坚果云） -->
+      <div class="journal-card rounded-[22px] p-4 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-1.5">
+            <Cloud :size="15" class="text-[#5B84B1]" />
+            <h2 class="text-sm font-bold text-[#3D352E]">WebDAV 加密云备份</h2>
+          </div>
+          <span class="px-2 py-0.5 rounded-full bg-[#EEF5FA] text-[#5B84B1] text-[10px] font-semibold">
+            AES-256 本地加密
+          </span>
+        </div>
+        <p class="text-xs text-[#8C7E72] leading-relaxed">
+          上传前在设备本地加密（PBKDF2 + AES-GCM-256），云端只存密文，支持坚果云等 WebDAV 服务。
+        </p>
+
+        <div class="space-y-2">
+          <input
+            v-model="davCfg.url"
+            type="url"
+            placeholder="WebDAV 地址（如 https://dav.jianguoyun.com/dav/）"
+            class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+          />
+          <div class="grid grid-cols-2 gap-2">
+            <input
+              v-model="davCfg.username"
+              type="text"
+              placeholder="账号 / 邮箱"
+              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+            />
+            <input
+              v-model="davCfg.password"
+              type="password"
+              placeholder="应用密码"
+              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+            />
+          </div>
+          <input
+            v-model="davPassphrase"
+            type="password"
+            placeholder="加密口令（至少 4 位，务必牢记）"
+            class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+          />
+          <label class="flex items-center gap-2 text-[11px] text-[#8C7E72]">
+            <input v-model="davRememberPass" type="checkbox" class="accent-[#D97757]" />
+            在本机记住加密口令（不勾选则每次需手动输入）
+          </label>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2 pt-0.5">
+          <button
+            class="py-2 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-[11px] font-semibold text-[#5B4F45] active:scale-95 disabled:opacity-50"
+            :disabled="Boolean(davBusy)"
+            @click="handleDavTest"
+          >
+            {{ davBusy === 'test' ? '测试中…' : '测试连接' }}
+          </button>
+          <button
+            class="py-2 rounded-xl bg-[#D97757] text-[11px] font-semibold text-white active:scale-95 disabled:opacity-50"
+            :disabled="Boolean(davBusy)"
+            @click="handleDavUpload"
+          >
+            {{ davBusy === 'upload' ? '上传中…' : '加密上传' }}
+          </button>
+          <button
+            class="py-2 rounded-xl bg-[#FCEEE8] text-[11px] font-semibold text-[#D97757] active:scale-95 disabled:opacity-50"
+            :disabled="Boolean(davBusy)"
+            @click="handleDavDownload"
+          >
+            {{ davBusy === 'download' ? '拉取中…' : '云端拉取合并' }}
           </button>
         </div>
       </div>

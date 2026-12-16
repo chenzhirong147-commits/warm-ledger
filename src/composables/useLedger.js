@@ -2,6 +2,7 @@ import { ref, computed } from 'vue'
 import { storage, ensureSeedData } from '../db/storage'
 import { syncRecurringNotifications } from '../platform/notifications'
 import { deleteReceiptFile } from '../platform/receiptPhoto'
+import { syncDesktopWidget } from '../platform/widget'
 import { getCurrentMonthStr, getTodayStr, getDaysInMonth, toDateStr } from '../utils/format'
 
 const initialized = ref(false)
@@ -55,9 +56,21 @@ export function triggerToastAction() {
   if (act?.handler) act.handler()
 }
 
+// 同步桌面小组件（本月支出 + 总预算进度）
+function syncWidgetNow() {
+  const month = getCurrentMonthStr()
+  const monthExpense = transactions.value
+    .filter((tx) => tx.type === 'expense' && tx.date.startsWith(month))
+    .reduce((sum, tx) => sum + Number(tx.amount), 0)
+  const found = budgets.value.find((b) => b.id === 'total')
+  const totalBudget = found ? Number(found.amount) || 0 : 0
+  syncDesktopWidget({ monthExpense, totalBudget }).catch(() => {})
+}
+
 async function reloadTransactions() {
   // 仓储层已按 date/createdAt 排序返回
   transactions.value = await storage.getTransactionsByDateDesc()
+  syncWidgetNow()
 }
 
 async function reloadCategories() {
@@ -66,6 +79,7 @@ async function reloadCategories() {
 
 async function reloadBudgets() {
   budgets.value = await storage.getBudgets()
+  syncWidgetNow()
 }
 
 async function reloadTemplates() {
