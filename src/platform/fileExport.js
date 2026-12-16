@@ -1,4 +1,6 @@
 // 统一文件导出入口：Web 走 Blob + <a download>，Android 走 Filesystem + 系统分享面板
+import { Filesystem, Directory, Encoding } from '@capacitor/filesystem'
+import { Share } from '@capacitor/share'
 import { isNativeApp } from './native'
 import { runWithoutAutoLock } from '../composables/usePrivacyLock'
 
@@ -7,9 +9,6 @@ export async function exportTextFile({ content, filename, mimeType, title }) {
     triggerWebDownload(new Blob([content], { type: mimeType }), filename)
     return
   }
-
-  const { Filesystem, Directory, Encoding } = await import('@capacitor/filesystem')
-  const { Share } = await import('@capacitor/share')
 
   // 写入缓存目录后调起系统分享（微信 / 网盘 / 另存为均可）
   const result = await Filesystem.writeFile({

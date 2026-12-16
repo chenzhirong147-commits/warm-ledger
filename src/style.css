@@ -124,7 +124,8 @@ input[type='number'] {
   background-color: #322b25;
 }
 .theme-dark .bg-\[\#FAF7F2\]\/60,
-.theme-dark .bg-\[\#FFFDF9\]\/85 {
+.theme-dark .bg-\[\#FFFDF9\]\/85,
+.theme-dark .bg-\[\#FFFDF9\]\/95 {
   background-color: #26211d;
 }
 
@@ -235,11 +236,6 @@ input[type='number'] {
   color: #3d352d;
 }
 
-/* 主题过渡动画 */
-.theme-dark,
-.theme-dark * {
-  transition: background-color 0.2s ease, border-color 0.2s ease;
-}
 /* 计算器/PIN 键盘等 scoped 样式在深色下的微调 */
 .theme-dark .calc-key {
   background-color: #2b2520;

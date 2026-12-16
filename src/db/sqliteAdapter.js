@@ -25,7 +25,6 @@ CREATE TABLE IF NOT EXISTS transactions (
 );
 CREATE INDEX IF NOT EXISTS idx_tx_date ON transactions (date);
 CREATE INDEX IF NOT EXISTS idx_tx_category ON transactions (categoryId);
-CREATE INDEX IF NOT EXISTS idx_tx_external_id ON transactions (externalId);
 CREATE TABLE IF NOT EXISTS categories (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -134,6 +133,8 @@ async function ensureColumns(conn) {
       await conn.execute(`ALTER TABLE transactions ADD COLUMN ${col.name} ${col.ddl}`)
     }
   }
+  // 索引必须在补列之后创建：老库升级时 SCHEMA 中的 CREATE TABLE IF NOT EXISTS 不会新增列
+  await conn.execute('CREATE INDEX IF NOT EXISTS idx_tx_external_id ON transactions (externalId)')
 }
 
 async function query(statement, values = []) {

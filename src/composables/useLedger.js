@@ -295,8 +295,18 @@ async function saveTransaction(payload) {
     if (!existing) return
     await storage.deleteTransaction(id)
     await reloadTransactions()
-    // 同步清理本地小票文件，避免残留垃圾
-    if (existing.receiptPath) deleteReceiptFile(existing.receiptPath).catch(() => {})
+
+    // 小票清理：支持撤销时延迟到撤销窗口结束再删，撤销立即取消删除
+    let receiptTimer = null
+    if (existing.receiptPath) {
+      if (withUndo) {
+        receiptTimer = setTimeout(() => {
+          deleteReceiptFile(existing.receiptPath).catch(() => {})
+        }, 5200)
+      } else {
+        deleteReceiptFile(existing.receiptPath).catch(() => {})
+      }
+    }
 
     if (withUndo) {
       showToast(
@@ -304,6 +314,10 @@ async function saveTransaction(payload) {
         {
           label: '撤销',
           handler: async () => {
+            if (receiptTimer) {
+              clearTimeout(receiptTimer)
+              receiptTimer = null
+            }
             await storage.putTransaction(existing)
             await reloadTransactions()
             showToast('已恢复该笔账单')
@@ -574,9 +588,22 @@ async function saveTransaction(payload) {
       if (!tx) continue
       originals.push(tx)
       await storage.deleteTransaction(id)
-      if (tx.receiptPath) deleteReceiptFile(tx.receiptPath).catch(() => {})
     }
     await reloadTransactions()
+
+    // 小票清理：支持撤销时延迟清理，撤销立即取消
+    const receiptPaths = originals.map((tx) => tx.receiptPath).filter(Boolean)
+    let receiptTimer = null
+    const cleanupReceipts = () => {
+      for (const p of receiptPaths) deleteReceiptFile(p).catch(() => {})
+    }
+    if (receiptPaths.length) {
+      if (withUndo) {
+        receiptTimer = setTimeout(cleanupReceipts, 5200)
+      } else {
+        cleanupReceipts()
+      }
+    }
 
     if (withUndo && originals.length) {
       showToast(
@@ -584,6 +611,10 @@ async function saveTransaction(payload) {
         {
           label: '撤销',
           handler: async () => {
+            if (receiptTimer) {
+              clearTimeout(receiptTimer)
+              receiptTimer = null
+            }
             for (const tx of originals) await storage.putTransaction(tx)
             await reloadTransactions()
             showToast('已恢复所选账单')

@@ -48,6 +48,9 @@ function fromBase64(b64) {
 }
 
 async function deriveKey(passphrase, salt, iterations) {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error('当前环境不支持本地加密（需 HTTPS 或 App 原生环境）')
+  }
   const enc = new TextEncoder()
   const baseKey = await crypto.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey'])
   return crypto.subtle.deriveKey(
@@ -100,13 +103,14 @@ function basicAuthHeader(username, password) {
   return `Basic ${toBase64(bytes)}`
 }
 
-function joinUrl(base, file) {
-  return `${String(base || '').replace(/\/+$/, '')}/${file}`
+export function joinUrl(base, file) {
+  return `${String(base || '').trim().replace(/\/+$/, '')}/${file}`
 }
 
 /** 统一 HTTP 请求：Android 走 CapacitorHttp 规避 CORS，Web 端走 fetch */
 async function davRequest({ method, url, headers = {}, data, responseType }) {
-  const fullUrl = joinUrl(url, '')
+  // 直接使用完整 URL（文件路径，绝不能额外追加尾部斜杠，否则坚果云等 WebDAV 会失败）
+  const fullUrl = String(url || '').trim()
   if (isNativeApp()) {
     const res = await CapacitorHttp.request({
       method,

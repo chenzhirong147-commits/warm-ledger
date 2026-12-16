@@ -28,6 +28,7 @@ import DatePickerModal from '../components/DatePickerModal.vue'
 import SwipeTransactionItem from '../components/SwipeTransactionItem.vue'
 import CategoryPickerModal from '../components/CategoryPickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
+import { useBackClose } from '../composables/useBackClose'
 import { usePrivacyLock } from '../composables/usePrivacyLock'
 import {
   exportJsonBackup,
@@ -58,6 +59,8 @@ const {
   seedDemoData,
   bulkUpdateTransactions,
   bulkDeleteTransactions,
+  expenseCategories,
+  incomeCategories,
   accountsEnabled,
   accounts,
   accountBalances,
@@ -419,6 +422,28 @@ let longPressTimer = null
 const batchCatOpen = ref(false)
 const batchTagOpen = ref(false)
 const batchTagInput = ref('')
+// 打标签弹层支持系统返回键关闭
+useBackClose(batchTagOpen, () => {
+  batchTagOpen.value = false
+})
+
+// 批量改分类：按所选账单类型过滤可选分类，禁止跨收支类型
+const batchCats = computed(() => {
+  const selected = transactions.value.filter((t) => checkedIds.value.includes(t.id))
+  const hasIncome = selected.some((t) => t.type === 'income')
+  return hasIncome ? incomeCategories.value : expenseCategories.value
+})
+
+function openBatchCategory() {
+  const selected = transactions.value.filter((t) => checkedIds.value.includes(t.id))
+  const hasExpense = selected.some((t) => t.type === 'expense')
+  const hasIncome = selected.some((t) => t.type === 'income')
+  if (hasExpense && hasIncome) {
+    showToast('请分开选择支出和收入账单再改分类')
+    return
+  }
+  batchCatOpen.value = true
+}
 
 function onItemTouchStart(id, e) {
   if (!multiSelectMode.value && e.touches?.length === 1) {
@@ -941,7 +966,7 @@ function onItemTouchEnd() {
         <button
           :disabled="!checkedIds.length"
           class="flex-1 py-2 rounded-xl bg-[#FCEEE8] text-[11px] font-semibold text-[#D97757] inline-flex items-center justify-center gap-1 active:scale-95 transition disabled:opacity-40"
-          @click="batchCatOpen = true"
+          @click="openBatchCategory"
         >
           <FolderPen :size="13" />
           改分类
@@ -1079,7 +1104,7 @@ function onItemTouchEnd() {
     <!-- 批量改分类弹窗 -->
     <CategoryPickerModal
       :open="batchCatOpen"
-      :categories="categories"
+      :categories="batchCats"
       :model-value="''"
       title="批量修改分类"
       @select="handleBulkCategory"

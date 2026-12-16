@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Delete, Calendar, Trash2, Sparkles, ChevronDown, Plus, X, Camera } from 'lucide-vue-next'
 import CategoryIcon from '../components/CategoryIcon.vue'
@@ -50,6 +50,18 @@ const receiptPath = ref('')
 const receiptUrl = ref('')
 const receiptBusy = ref(false)
 const receiptPreviewOpen = ref(false)
+// 编辑模式加载时的原始小票路径：保存前绝不删除，防止放弃编辑丢图
+const originalReceiptPath = ref('')
+// 本次会话新拍/新选但尚未保存的临时路径，离开页面时统一清理防孤儿文件
+let tempReceiptPaths = []
+
+function isTempReceipt(path) {
+  return tempReceiptPaths.includes(path)
+}
+
+function dropTempReceipt(path) {
+  tempReceiptPaths = tempReceiptPaths.filter((p) => p !== path)
+}
 
 async function refreshReceiptPreview() {
   if (!receiptPath.value) {
@@ -65,10 +77,12 @@ async function addReceipt(source = 'camera') {
   try {
     const path = await pickAndSaveReceipt(source)
     if (!path) return
-    // 替换旧照片时清理旧文件
-    if (receiptPath.value && receiptPath.value !== path) {
+    // 替换旧图：若旧图是本次会话的临时图则立即清理；原图保留到保存成功后再清理
+    if (receiptPath.value && receiptPath.value !== path && isTempReceipt(receiptPath.value)) {
       deleteReceiptFile(receiptPath.value).catch(() => {})
+      dropTempReceipt(receiptPath.value)
     }
+    tempReceiptPaths.push(path)
     receiptPath.value = path
     await refreshReceiptPreview()
     showToast('小票已保存到本地')
@@ -80,11 +94,36 @@ async function addReceipt(source = 'camera') {
 }
 
 function removeReceipt() {
-  if (receiptPath.value) deleteReceiptFile(receiptPath.value).catch(() => {})
+  const current = receiptPath.value
+  if (current) {
+    if (isTempReceipt(current)) {
+      // 临时图未提交，立即清理
+      deleteReceiptFile(current).catch(() => {})
+      dropTempReceipt(current)
+    }
+    // 原图只在引用层面移除，保存成功后才会物理删除
+  }
   receiptPath.value = ''
   receiptUrl.value = ''
   receiptPreviewOpen.value = false
 }
+
+// 保存成功后调用：清理被替换/移除的旧原图，并把已提交的临时图标为正式引用
+function finalizeReceiptAfterSave(savedPath) {
+  if (originalReceiptPath.value && originalReceiptPath.value !== savedPath) {
+    deleteReceiptFile(originalReceiptPath.value).catch(() => {})
+  }
+  if (savedPath && isTempReceipt(savedPath)) {
+    dropTempReceipt(savedPath)
+  }
+  originalReceiptPath.value = savedPath || ''
+}
+
+// 离开页面未保存时，清理本次会话产生的未提交临时图（不动原图）
+onBeforeUnmount(() => {
+  for (const p of tempReceiptPaths) deleteReceiptFile(p).catch(() => {})
+  tempReceiptPaths = []
+})
 
 // 历史常用标签（按使用频次取前 8，排除已选）
 const commonTags = computed(() => {
@@ -161,6 +200,7 @@ function initNewForm() {
   accountId.value = ''
   receiptPath.value = ''
   receiptUrl.value = ''
+  originalReceiptPath.value = ''
   expr.value = '0'
   isKeypadOpen.value = false
   isNoteFocused.value = false
@@ -175,6 +215,7 @@ function fillFromTx(tx) {
   formTags.value = Array.isArray(tx.tags) ? [...tx.tags] : []
   accountId.value = tx.accountId || ''
   receiptPath.value = tx.receiptPath || ''
+  originalReceiptPath.value = tx.receiptPath || ''
   refreshReceiptPreview()
   expr.value = String(Number(tx.amount))
   isKeypadOpen.value = true
@@ -351,6 +392,8 @@ async function pressSubmit() {
     accountId: accountId.value,
     receiptPath: receiptPath.value
   })
+  // 保存成功后才清理被替换/移除的旧原图，避免放弃编辑导致原图丢失
+  finalizeReceiptAfterSave(receiptPath.value)
   showToast(editingTx.value ? '账单已更新' : '记账成功')
   hapticSuccess()
   goBack()
@@ -382,6 +425,8 @@ async function saveAndContinue() {
     accountId: accountId.value,
     receiptPath: receiptPath.value
   })
+  // 已提交的小票从临时列表移除，避免卸载时误删；更换旧图时清理
+  finalizeReceiptAfterSave(receiptPath.value)
   showToast('记账成功，可继续记下一笔')
   hapticSuccess()
   note.value = ''
@@ -389,6 +434,7 @@ async function saveAndContinue() {
   // 连续记账清空金额备注，小票保留已保存文件不重复使用
   receiptPath.value = ''
   receiptUrl.value = ''
+  originalReceiptPath.value = ''
   isKeypadOpen.value = true
 }
 

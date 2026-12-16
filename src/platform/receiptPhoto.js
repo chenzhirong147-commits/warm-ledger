@@ -4,6 +4,7 @@ import { Camera, CameraResultType, CameraSource } from '@capacitor/camera'
 import { Filesystem, Directory } from '@capacitor/filesystem'
 import { isNativeApp } from './native'
 import { storage } from '../db/storage'
+import { runWithoutAutoLock, armAutoLockBypass } from '../composables/usePrivacyLock'
 
 const MAX_EDGE = 1280
 const JPEG_QUALITY = 0.78
@@ -86,19 +87,24 @@ export async function pickAndSaveReceipt(source = 'camera') {
 
   if (isNativeApp()) {
     try {
-      const photo = await Camera.getPhoto({
-        quality: 85,
-        allowEditing: false,
-        correctOrientation: true,
-        resultType: CameraResultType.DataUrl,
-        source: source === 'gallery' ? CameraSource.Photos : CameraSource.Camera
-      })
+      // 拍照/选相册会把 App 顶到后台：守卫挂起自动锁，返回后不被误锁
+      const photo = await runWithoutAutoLock(() =>
+        Camera.getPhoto({
+          quality: 85,
+          allowEditing: false,
+          correctOrientation: true,
+          resultType: CameraResultType.DataUrl,
+          source: source === 'gallery' ? CameraSource.Photos : CameraSource.Camera
+        })
+      )
       rawDataUrl = photo?.dataUrl || null
     } catch {
       // 用户取消或权限拒绝
       return null
     }
   } else {
+    // Web 降级：无法 await 的系统文件选择器，先挂起自动锁
+    armAutoLockBypass()
     rawDataUrl = await pickImageWeb()
   }
   if (!rawDataUrl) return null

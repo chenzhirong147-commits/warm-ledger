@@ -1,6 +1,8 @@
 <script setup>
 import { ref, computed, watch } from 'vue'
 import { X, Download, Share2 } from 'lucide-vue-next'
+import { Filesystem, Directory } from '@capacitor/filesystem'
+import { Share } from '@capacitor/share'
 import { useBackClose } from '../composables/useBackClose'
 import { showToast } from '../composables/useLedger'
 import { isNativeApp } from '../platform/native'
@@ -36,8 +38,6 @@ async function handleSaveOrShare() {
   busy.value = true
   try {
     if (isNativeApp()) {
-      const { Filesystem, Directory } = await import('@capacitor/filesystem')
-      const { Share } = await import('@capacitor/share')
       const base64 = posterUrl.value.split(',')[1]
       const filename = `warm-ledger-poster-${Date.now()}.png`
       const res = await Filesystem.writeFile({
