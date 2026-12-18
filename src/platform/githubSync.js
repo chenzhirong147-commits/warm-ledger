@@ -91,7 +91,8 @@ function encodeContentsPath(path) {
 }
 
 async function githubRequest({ method, url, token, data }) {
-  const cleanToken = String(token || '').trim()
+  // 去掉所有空白与零宽不可见字符（手机输入法/聊天软件复制常带入，会导致 GitHub 返回 401）
+  const cleanToken = String(token || '').replace(/[\s\u00A0\u200B-\u200D\uFEFF]/g, '')
   if (!cleanToken) throw new Error('请填写 GitHub Personal Access Token')
 
   const headers = {
@@ -136,7 +137,7 @@ async function githubRequest({ method, url, token, data }) {
 }
 
 function throwGithubHttpError(status, message, fallback) {
-  if (status === 401) throw new Error('GitHub Token 无效或已过期，请重新检查')
+  if (status === 401) throw new Error('GitHub Token 无效或已过期，请确认 Token 完整（以 github_pat_ / ghp_ 开头）后重新粘贴再校验')
   if (status === 403 || status === 404) {
     throw new Error('无法访问仓库或权限不足，请确认仓库存在且 Token 拥有 Contents 读写权限')
   }
