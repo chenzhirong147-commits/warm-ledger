@@ -126,6 +126,7 @@ const {
   updateInfo,
   currentVersionInfo,
   versionLabel,
+  webVersionLabel,
   checkForUpdate,
   resetBuiltInBundle,
   setAutoCheck,
@@ -2333,15 +2334,15 @@ useBackClose(confirmOpen, closeConfirm)
 
         <div class="rounded-xl bg-[#FAF5EE] px-3 py-2 space-y-1 text-[11px] num-font">
           <div class="flex items-center justify-between">
-            <span class="text-[#8C7E72]">App 原生版本</span>
+            <span class="text-[#8C7E72]">App 安装包版本</span>
             <span class="text-[#3D352E] font-semibold">
-              {{ currentVersionInfo.nativeVersionName ? `v${currentVersionInfo.nativeVersionName}` : '—' }}（构建 #{{ currentVersionInfo.nativeVersionCode || 0 }}）
+              {{ currentVersionInfo.nativeVersionName ? `v${currentVersionInfo.nativeVersionName}` : '—' }}
             </span>
           </div>
           <div class="flex items-center justify-between">
-            <span class="text-[#8C7E72]">前端资源版本</span>
+            <span class="text-[#8C7E72]">当前运行版本</span>
             <span class="text-[#3D352E] font-semibold">
-              {{ isOtaActive ? `${currentVersionInfo.activeWebVersion}（热更新）` : `v${currentVersionInfo.webVersion}（内置）` }}
+              {{ webVersionLabel }}
             </span>
           </div>
         </div>

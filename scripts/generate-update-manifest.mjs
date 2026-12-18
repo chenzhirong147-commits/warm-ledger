@@ -62,7 +62,7 @@ async function main() {
   const manifest = {
     app: 'warm-ledger',
     schema: 1,
-    version: webVersion,
+    version: apkVersionName || webVersion,
     webVersion,
     apkVersionName,
     nativeVersionCode,

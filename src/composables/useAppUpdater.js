@@ -56,26 +56,33 @@ function getEffectiveWebVersion() {
   return getWebBuildInfo().webVersion
 }
 
-function formatPrefixedVersion(v) {
-  const clean = String(v || '').trim()
+function formatSemver(v) {
+  const clean = String(v || '').trim().replace(/^v/i, '')
   if (!clean) return '—'
-  return clean.startsWith('v') ? clean : `v${clean}`
-}
-
-function formatApkVersion(name, code) {
-  const ver = formatPrefixedVersion(name || getWebBuildInfo().webVersion)
-  const num = Number(code) || 0
-  return num > 0 ? `${ver} (${num})` : ver
+  // 兼容旧版 1.0.0+N 形式转为 1.0.N，常规 1.1.25 原样加 v 前缀
+  const [core, build] = clean.split('+')
+  if (build) {
+    const parts = core.split('.')
+    return `v${parts[0] || '1'}.${parts[1] || '0'}.${build}`
+  }
+  return `v${core}`
 }
 
 const versionLabel = computed(() => {
-  if (!isNativeApp()) return formatPrefixedVersion(currentVersionInfo.webVersion)
-  const base = formatApkVersion(currentVersionInfo.nativeVersionName, currentVersionInfo.nativeVersionCode)
+  if (!isNativeApp()) return formatSemver(currentVersionInfo.webVersion)
   const active = currentVersionInfo.activeWebVersion
   if (active && active !== 'builtin') {
-    return `${base} · 热更 ${formatPrefixedVersion(active)}`
+    return formatSemver(active)
   }
-  return base
+  return formatSemver(currentVersionInfo.nativeVersionName || currentVersionInfo.webVersion)
+})
+
+const webVersionLabel = computed(() => {
+  const active = currentVersionInfo.activeWebVersion
+  if (active && active !== 'builtin') {
+    return `${formatSemver(active)}（热更新）`
+  }
+  return `${formatSemver(currentVersionInfo.webVersion)}（内置）`
 })
 
 export function useAppUpdater() {
@@ -136,11 +143,11 @@ export function useAppUpdater() {
 
       if (manifestNativeCode > nativeCode) {
         // 轨道 B：原生版本更高 → APK 整包更新
-        const nextName = manifest.apkVersionName || String(manifest.version || '').split('+')[0] || `build-${manifestNativeCode}`
+        const nextName = manifest.apkVersionName || manifest.version || manifest.webVersion || ''
         info = {
           kind: 'apk',
-          version: formatApkVersion(nextName, manifestNativeCode),
-          currentVersion: formatApkVersion(currentVersionInfo.nativeVersionName || getWebBuildInfo().webVersion, nativeCode),
+          version: formatSemver(nextName),
+          currentVersion: formatSemver(currentVersionInfo.nativeVersionName || getWebBuildInfo().webVersion),
           size: Number(manifest.apkSize) || 0,
           changelog: manifest.changelog || '',
           assetPath: manifest.apkUrl,
@@ -153,8 +160,8 @@ export function useAppUpdater() {
         // 轨道 A：前端版本更高 → OTA 热更新
         info = {
           kind: 'web',
-          version: formatPrefixedVersion(manifest.webVersion),
-          currentVersion: formatPrefixedVersion(getEffectiveWebVersion()),
+          version: formatSemver(manifest.webVersion),
+          currentVersion: formatSemver(getEffectiveWebVersion()),
           rawVersion: manifest.webVersion,
           size: Number(manifest.webSize) || 0,
           changelog: manifest.changelog || '',
@@ -307,6 +314,7 @@ export function useAppUpdater() {
     needInstallPermission,
     currentVersionInfo,
     versionLabel,
+    webVersionLabel,
     initUpdater,
     checkForUpdate,
     startUpdate,
