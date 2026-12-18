@@ -255,7 +255,7 @@ function normalizeValue(col, v) {
 }
 
 // 导出供烟雾测试与调试使用
-export function buildSetItem(table, record, columns) {
+function buildSetItem(table, record, columns) {
   const withId = record.id != null
   const cols = withId ? ['id', ...columns] : [...columns]
   const values = cols.map((c) => normalizeValue(c, record[c]))
@@ -265,12 +265,12 @@ export function buildSetItem(table, record, columns) {
   return { statement: sql, values }
 }
 
-export const TX_COLS = ['type', 'amount', 'categoryId', 'date', 'note', 'createdAt', 'externalId', 'txTime', 'tags', 'accountId', 'toAccountId', 'receiptPath']
-export const CAT_COLS = ['name', 'type', 'icon', 'color', 'bg', 'sortOrder']
-export const BUDGET_COLS = ['scope', 'categoryId', 'amount']
-export const TPL_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'sortOrder']
-export const RULE_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'dayOfMonth', 'enabled', 'lastProcessedMonth']
-export const ACCOUNT_COLS = ['name', 'type', 'initialBalance', 'icon', 'color', 'sortOrder']
+const TX_COLS = ['type', 'amount', 'categoryId', 'date', 'note', 'createdAt', 'externalId', 'txTime', 'tags', 'accountId', 'toAccountId', 'receiptPath']
+const CAT_COLS = ['name', 'type', 'icon', 'color', 'bg', 'sortOrder']
+const BUDGET_COLS = ['scope', 'categoryId', 'amount']
+const TPL_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'sortOrder']
+const RULE_COLS = ['name', 'type', 'amount', 'categoryId', 'note', 'dayOfMonth', 'enabled', 'lastProcessedMonth']
+const ACCOUNT_COLS = ['name', 'type', 'initialBalance', 'icon', 'color', 'sortOrder']
 
 // Native 端小票照片走文件系统，这里只做接口对称的内存兜底
 const receiptFallback = new Map()
@@ -466,7 +466,7 @@ export const sqliteBackend = {
  * 注意：Android 原生 Database.java 强取 row.getJSONArray("values")，
  * 因此每条语句必须显式携带 values 数组（空语句也要 values: []），否则抛 JSONException。
  */
-export function buildReplaceAllSet({ transactions, categories, budgets, templates, recurringRules, accounts }) {
+function buildReplaceAllSet({ transactions, categories, budgets, templates, recurringRules, accounts }) {
   return [
     { statement: 'DELETE FROM transactions', values: [] },
     { statement: 'DELETE FROM categories', values: [] },

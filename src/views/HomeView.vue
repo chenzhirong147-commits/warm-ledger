@@ -44,7 +44,8 @@ import {
   formatDayHeading,
   getCurrentMonthStr,
   getTodayStr,
-  shiftMonth
+  shiftMonth,
+  computeActiveStreakDays
 } from '../utils/format'
 
 const emit = defineEmits(['edit-tx', 'add-tx-date', 'go-budget'])
@@ -246,27 +247,7 @@ watch(
 )
 
 // 连续记账天数：从今天（或昨天）起逐日回推有账单记录的连续天数
-const streakDays = computed(() => {
-  const dates = new Set(
-    transactions.value
-      .map((t) => String(t.date || '').trim().slice(0, 10))
-      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
-  )
-  if (!dates.size) return 0
-  const key = (dt) =>
-    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
-  const cursor = new Date()
-  if (!dates.has(key(cursor))) {
-    cursor.setDate(cursor.getDate() - 1)
-    if (!dates.has(key(cursor))) return 0
-  }
-  let streak = 0
-  while (dates.has(key(cursor))) {
-    streak++
-    cursor.setDate(cursor.getDate() - 1)
-  }
-  return streak
-})
+const streakDays = computed(() => computeActiveStreakDays(transactions.value))
 
 const paginatedTransactions = computed(() =>
   filteredTransactions.value.slice(0, visibleCount.value)

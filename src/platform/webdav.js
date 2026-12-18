@@ -1,8 +1,8 @@
 // WebDAV 端到端加密备份（支持坚果云 https://dav.jianguoyun.com/dav/）
-// 加密：Web Crypto PBKDF2(100,000) + AES-GCM-256，口令仅本机保存或每次手动输入
 import { CapacitorHttp } from '@capacitor/core'
 import { isNativeApp } from './native'
 import { storage } from '../db/storage'
+import { bytesToBase64, encryptBackup, decryptBackup } from '../utils/crypto'
 
 const CFG_KEY = 'warm_ledger_webdav_cfg_v1'
 const BACKUP_FILE = 'warm-ledger-backup.enc'
@@ -30,80 +30,12 @@ export function saveWebdavConfig(cfg) {
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg))
 }
 
-function toBase64(bytes) {
-  let bin = ''
-  const arr = new Uint8Array(bytes)
-  const chunk = 0x8000
-  for (let i = 0; i < arr.length; i += chunk) {
-    bin += String.fromCharCode.apply(null, arr.subarray(i, i + chunk))
-  }
-  return btoa(bin)
-}
-
-function fromBase64(b64) {
-  const bin = atob(b64)
-  const arr = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i)
-  return arr
-}
-
-async function deriveKey(passphrase, salt, iterations) {
-  if (typeof crypto === 'undefined' || !crypto.subtle) {
-    throw new Error('当前环境不支持本地加密（需 HTTPS 或 App 原生环境）')
-  }
-  const enc = new TextEncoder()
-  const baseKey = await crypto.subtle.importKey('raw', enc.encode(passphrase), 'PBKDF2', false, ['deriveKey'])
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' },
-    baseKey,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt']
-  )
-}
-
-/** 加密任意 JSON 字符串为可存储的载荷对象 */
-export async function encryptBackup(jsonText, passphrase) {
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-  const iterations = 100000
-  const key = await deriveKey(passphrase, salt, iterations)
-  const cipher = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv },
-    key,
-    new TextEncoder().encode(jsonText)
-  )
-  return {
-    app: 'warm-ledger-webdav',
-    version: 1,
-    kdf: 'PBKDF2-SHA256',
-    iterations,
-    cipher: 'AES-GCM-256',
-    salt: toBase64(salt),
-    iv: toBase64(iv),
-    data: toBase64(cipher)
-  }
-}
-
-/** 解密载荷对象为原始 JSON 字符串 */
-export async function decryptBackup(payload, passphrase) {
-  if (!payload || payload.app !== 'warm-ledger-webdav' || !payload.data) {
-    throw new Error('云端文件不是暖账加密备份')
-  }
-  const salt = fromBase64(payload.salt)
-  const iv = fromBase64(payload.iv)
-  const key = await deriveKey(passphrase, salt, payload.iterations || 100000)
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, fromBase64(payload.data))
-  return new TextDecoder().decode(plain)
-}
-
 function basicAuthHeader(username, password) {
-  const raw = `${username}:${password}`
-  const bytes = new TextEncoder().encode(raw)
-  return `Basic ${toBase64(bytes)}`
+  const bytes = new TextEncoder().encode(`${username}:${password}`)
+  return `Basic ${bytesToBase64(bytes)}`
 }
 
-export function joinUrl(base, file) {
+function joinUrl(base, file) {
   return `${String(base || '').trim().replace(/\/+$/, '')}/${file}`
 }
 
@@ -111,19 +43,23 @@ export function joinUrl(base, file) {
 async function davRequest({ method, url, headers = {}, data, responseType }) {
   // 直接使用完整 URL（文件路径，绝不能额外追加尾部斜杠，否则坚果云等 WebDAV 会失败）
   const fullUrl = String(url || '').trim()
-  if (isNativeApp()) {
-    const res = await CapacitorHttp.request({
-      method,
-      url: fullUrl,
-      headers,
-      data,
-      responseType: responseType || 'text'
-    })
-    return { status: res.status, body: res.data }
+  try {
+    if (isNativeApp()) {
+      const res = await CapacitorHttp.request({
+        method,
+        url: fullUrl,
+        headers,
+        data,
+        responseType: responseType || 'text'
+      })
+      return { status: res.status, body: res.data }
+    }
+    const res = await fetch(fullUrl, { method, headers, body: data })
+    const body = await res.text()
+    return { status: res.status, body }
+  } catch {
+    throw new Error('网络连接失败，请检查 WebDAV 地址或网络状态')
   }
-  const res = await fetch(fullUrl, { method, headers, body: data })
-  const body = await res.text()
-  return { status: res.status, body }
 }
 
 function davHeaders(cfg, extra = {}) {

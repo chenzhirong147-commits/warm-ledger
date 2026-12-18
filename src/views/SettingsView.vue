@@ -1,24 +1,15 @@
 <script setup>
 import { ref, computed, watch, inject, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue'
 import {
-  Plus,
-  GripVertical,
-  ArrowUp,
-  ArrowDown,
-  ArrowUpDown,
   Trash2,
   Pencil,
   Download,
   Upload,
   FileSpreadsheet,
   Sparkles,
-  Bell,
   Zap,
   Tag,
   Database,
-  ChevronDown,
-  CalendarDays,
-  X,
   FileUp,
   Lock,
   KeyRound,
@@ -33,36 +24,24 @@ import {
   ArrowLeft,
   ChevronRight
 } from 'lucide-vue-next'
-import CategoryIcon from '../components/CategoryIcon.vue'
-import CategoryPickerModal from '../components/CategoryPickerModal.vue'
 import BillImportModal from '../components/BillImportModal.vue'
 import PrivacyLockModal from '../components/PrivacyLockModal.vue'
-import { ICON_OPTIONS, COLOR_PRESETS } from '../constants/icons'
+import SettingsCategoriesTab from '../components/settings/SettingsCategoriesTab.vue'
+import SettingsAutomationTab from '../components/settings/SettingsAutomationTab.vue'
+import SettingsCloudSyncTab from '../components/settings/SettingsCloudSyncTab.vue'
+import SettingsUpdaterTab from '../components/settings/SettingsUpdaterTab.vue'
 import { useLedger, showToast } from '../composables/useLedger'
 import { usePrivacyLock, armAutoLockBypass } from '../composables/usePrivacyLock'
 import { useBackClose } from '../composables/useBackClose'
-import { exportJsonBackup, importJsonBackup, exportCsvBills, getLastBackupAt, markBackupDone, readFileAsText } from '../utils/backup'
+import { exportJsonBackup, importJsonBackup, exportCsvBills, getLastBackupAt, readFileAsText } from '../utils/backup'
 import { parseBillFile } from '../utils/billImporter'
 import { formatMoney } from '../utils/format'
 import { isBiometricAvailable } from '../platform/biometric'
 import { isNativeApp } from '../platform/native'
 import { useTheme } from '../composables/useTheme'
-import {
-  getWebdavConfig,
-  saveWebdavConfig,
-  testWebdavConnection,
-  uploadEncryptedBackup,
-  downloadEncryptedBackup
-} from '../platform/webdav'
-import {
-  getGithubSyncConfig,
-  saveGithubSyncConfig,
-  testGithubConnection,
-  uploadEncryptedToGithub,
-  downloadEncryptedFromGithub
-} from '../platform/githubSync'
+import { getWebdavConfig } from '../platform/webdav'
+import { getGithubSyncConfig } from '../platform/githubSync'
 import { useAppUpdater } from '../composables/useAppUpdater'
-import { getUpdaterConfig, DEFAULT_MANIFEST_URL, MIRROR_PRESETS } from '../platform/updater'
 import {
   ensureNotificationPermission,
   getDailyReminderConfig,
@@ -72,19 +51,7 @@ import {
 const {
   transactions,
   categories,
-  expenseCategories,
-  incomeCategories,
-  categoryMap,
-  templates,
-  recurringRules,
   reloadAll,
-  saveCategory,
-  reorderCategories,
-  deleteCategory,
-  saveTemplate,
-  deleteTemplate,
-  saveRecurringRule,
-  deleteRecurringRule,
   seedDemoData,
   clearAllTransactions,
   accounts,
@@ -120,52 +87,13 @@ function toggleBiometric() {
 // 每日记账提醒（仅原生 App 显示）
 const nativeEnv = isNativeApp()
 
-// ===== 应用自动更新 =====
+// ===== 应用自动更新（摘要状态供一级菜单展示） =====
 const {
   checking: updateChecking,
   updateInfo,
-  currentVersionInfo,
   versionLabel,
-  webVersionLabel,
-  checkForUpdate,
-  resetBuiltInBundle,
-  setAutoCheck,
-  updateManifestSource
+  resetBuiltInBundle
 } = useAppUpdater()
-
-const updaterCfg = ref(getUpdaterConfig())
-const updaterSrcOpen = ref(false)
-
-const isOtaActive = computed(
-  () =>
-    currentVersionInfo.activeWebVersion &&
-    currentVersionInfo.activeWebVersion !== 'builtin'
-)
-
-function handleCheckUpdate() {
-  checkForUpdate({ manual: true })
-}
-
-function toggleAutoCheck() {
-  updaterCfg.value.autoCheck = !updaterCfg.value.autoCheck
-  setAutoCheck(updaterCfg.value.autoCheck)
-  showToast(updaterCfg.value.autoCheck ? '已开启启动自动检查更新' : '已关闭启动自动检查更新')
-}
-
-function applyUpdaterSource() {
-  updateManifestSource({
-    manifestUrl: updaterCfg.value.manifestUrl,
-    mirrorPrefix: updaterCfg.value.mirrorPrefix
-  })
-  showToast('更新源已保存')
-}
-
-function resetUpdaterSource() {
-  updaterCfg.value.manifestUrl = DEFAULT_MANIFEST_URL
-  updaterCfg.value.mirrorPrefix = ''
-  updateManifestSource({ manifestUrl: DEFAULT_MANIFEST_URL, mirrorPrefix: '' })
-  showToast('已恢复默认更新源')
-}
 
 // 暖昼 / 暖夜主题
 const { themeMode, setThemeMode } = useTheme()
@@ -204,151 +132,25 @@ async function removeAccount(acc) {
   }
 }
 
-// ===== 加密云同步（GitHub 私有仓库 + WebDAV 备选） =====
-const cloudTab = ref('github') // 'github' | 'webdav'
-const ghCfg = ref(getGithubSyncConfig())
-const ghToken = ref(ghCfg.value.token || '')
-const ghRememberToken = ref(ghCfg.value.saveToken)
-const ghPassphrase = ref(ghCfg.value.passphrase || '')
-const ghRememberPass = ref(ghCfg.value.savePassphrase)
-const ghBusy = ref('') // '' | 'test' | 'upload' | 'download'
-
-function persistGhCfg() {
-  saveGithubSyncConfig({
-    ...ghCfg.value,
-    saveToken: ghRememberToken.value,
-    token: ghRememberToken.value ? ghToken.value : '',
-    savePassphrase: ghRememberPass.value,
-    passphrase: ghRememberPass.value ? ghPassphrase.value : ''
-  })
+// ===== 云同步菜单摘要状态 =====
+const cloudConfigTick = ref(0)
+function refreshCloudSummary() {
+  cloudConfigTick.value++
+}
+function onCloudBackupDone() {
+  lastBackupLabel.value = formatBackupTime(getLastBackupAt())
 }
 
-function getGhRuntimeCfg() {
-  return {
-    ...ghCfg.value,
-    token: ghToken.value
-  }
-}
-
-async function handleGhTest() {
-  if (ghBusy.value) return
-  ghBusy.value = 'test'
-  try {
-    persistGhCfg()
-    const res = await testGithubConnection(getGhRuntimeCfg())
-    showToast(`私有库 ${res.slug}（${res.branch}）校验通过`)
-  } catch (err) {
-    showToast(err.message || '连接失败')
-  } finally {
-    ghBusy.value = ''
-  }
-}
-
-async function handleGhUpload() {
-  if (ghBusy.value) return
-  if (ghPassphrase.value.length < 4) {
-    showToast('请先设置至少 4 位加密口令')
-    return
-  }
-  ghBusy.value = 'upload'
-  try {
-    persistGhCfg()
-    await uploadEncryptedToGithub(getGhRuntimeCfg(), ghPassphrase.value)
-    markBackupDone()
-    lastBackupLabel.value = formatBackupTime(getLastBackupAt())
-    showToast('已在本机加密并推送到 GitHub 私有库')
-  } catch (err) {
-    showToast(err.message || '推送失败')
-  } finally {
-    ghBusy.value = ''
-  }
-}
-
-async function handleGhDownload() {
-  if (ghBusy.value) return
-  ghBusy.value = 'download'
-  try {
-    persistGhCfg()
-    const text = await downloadEncryptedFromGithub(getGhRuntimeCfg(), ghPassphrase.value)
-    const file = new File([text], 'github-backup.json', { type: 'application/json' })
-    const res = await importJsonBackup(file, 'merge')
-    await reloadAll()
-    showToast(`GitHub 拉取成功：新增 ${res.added} 条，跳过重复 ${res.skipped} 条`)
-  } catch (err) {
-    showToast(err.message || '拉取失败')
-  } finally {
-    ghBusy.value = ''
-  }
-}
-
-const ghConfigured = computed(() => Boolean(ghCfg.value.repo.trim() && ghToken.value.trim()))
-const davConfigured = computed(() => Boolean(davCfg.value.url.trim() && davCfg.value.username.trim()))
-
-// ===== WebDAV 端到端加密云备份（支持坚果云） =====
-const davCfg = ref(getWebdavConfig())
-const davPassphrase = ref(davCfg.value.passphrase || '')
-const davRememberPass = ref(davCfg.value.savePassphrase)
-const davBusy = ref('') // '' | 'test' | 'upload' | 'download'
-
-function persistDavCfg() {
-  saveWebdavConfig({
-    ...davCfg.value,
-    savePassphrase: davRememberPass.value,
-    passphrase: davRememberPass.value ? davPassphrase.value : ''
-  })
-}
-
-async function handleDavTest() {
-  if (davBusy.value) return
-  davBusy.value = 'test'
-  try {
-    persistDavCfg()
-    await testWebdavConnection(davCfg.value)
-    showToast('WebDAV 连接成功')
-  } catch (err) {
-    showToast(err.message || '连接失败')
-  } finally {
-    davBusy.value = ''
-  }
-}
-
-async function handleDavUpload() {
-  if (davBusy.value) return
-  if (davPassphrase.value.length < 4) {
-    showToast('请先设置至少 4 位加密口令')
-    return
-  }
-  davBusy.value = 'upload'
-  try {
-    persistDavCfg()
-    await uploadEncryptedBackup(davCfg.value, davPassphrase.value)
-    markBackupDone()
-    lastBackupLabel.value = formatBackupTime(getLastBackupAt())
-    showToast('已加密上传到 WebDAV 云端')
-  } catch (err) {
-    showToast(err.message || '上传失败')
-  } finally {
-    davBusy.value = ''
-  }
-}
-
-async function handleDavDownload() {
-  if (davBusy.value) return
-  davBusy.value = 'download'
-  try {
-    persistDavCfg()
-    const text = await downloadEncryptedBackup(davCfg.value, davPassphrase.value)
-    // 复用现有 JSON 合并去重逻辑
-    const file = new File([text], 'webdav-backup.json', { type: 'application/json' })
-    const res = await importJsonBackup(file, 'merge')
-    await reloadAll()
-    showToast(`云端拉取成功：新增 ${res.added} 条，跳过重复 ${res.skipped} 条`)
-  } catch (err) {
-    showToast(err.message || '拉取失败')
-  } finally {
-    davBusy.value = ''
-  }
-}
+const ghConfigured = computed(() => {
+  void cloudConfigTick.value
+  const cfg = getGithubSyncConfig()
+  return Boolean(cfg.repo.trim() && cfg.token.trim())
+})
+const davConfigured = computed(() => {
+  void cloudConfigTick.value
+  const cfg = getWebdavConfig()
+  return Boolean(cfg.url.trim() && cfg.username.trim())
+})
 const reminderEnabled = ref(false)
 const reminderHour = ref(21)
 const reminderMinute = ref(0)
@@ -474,8 +276,6 @@ function openPage(page) {
 
 function goMenu() {
   activePage.value = 'menu'
-  catSortMode.value = false
-  clearDragState()
   nextTick(() => settingsRootEl.value?.closest('main')?.scrollTo({ top: 0 }))
 }
 
@@ -496,8 +296,6 @@ onActivated(() => {
 
 onDeactivated(() => {
   isSettingsActive.value = false
-  catSortMode.value = false
-  clearDragState()
 })
 
 // 原生 App：系统返回键在二级页优先返回「我的」菜单，且切走 Tab 后不拦截
@@ -506,314 +304,9 @@ useBackClose(
   goMenu
 )
 
-// 分类管理状态
-const catTab = ref('expense')
-const catSortMode = ref(false)
-watch(catTab, () => {
-  catSortMode.value = false
-  clearDragState()
-})
-
-async function moveCategoryStep(idx, delta) {
-  const nextIdx = idx + delta
-  const ordered = [...visibleCategories.value]
-  if (nextIdx < 0 || nextIdx >= ordered.length) return
-  const [moved] = ordered.splice(idx, 1)
-  ordered.splice(nextIdx, 0, moved)
-  await reorderCategories(ordered.map((c) => c.id))
-}
-const showCatForm = ref(false)
-const catForm = ref({
-  id: '',
-  name: '',
-  type: 'expense',
-  icon: 'utensils',
-  color: '#D97757',
-  bg: '#FCEEE8'
-})
-
-const visibleCategories = computed(() =>
-  catTab.value === 'expense' ? expenseCategories.value : incomeCategories.value
-)
-
-function openNewCat() {
-  catForm.value = {
-    id: '',
-    name: '',
-    type: catTab.value,
-    icon: 'utensils',
-    color: COLOR_PRESETS[0].color,
-    bg: COLOR_PRESETS[0].bg
-  }
-  showCatForm.value = true
-}
-
-function openEditCat(cat) {
-  catForm.value = { ...cat }
-  showCatForm.value = true
-}
-
-async function submitCat() {
-  if (!catForm.value.name.trim()) {
-    showToast('请输入分类名称')
-    return
-  }
-  await saveCategory(catForm.value)
-  showCatForm.value = false
-  showToast('分类已保存')
-}
-
-async function removeCat(id) {
-  try {
-    await deleteCategory(id)
-    showToast('分类已删除')
-  } catch (err) {
-    showToast(err.message || '删除失败')
-  }
-}
-
-// ===== 分类列表拖拽排序（Pointer Events，支持跨屏边缘自动滚动）=====
-const catListRef = ref(null)
-const dragState = ref(null) // { pointerId, startIndex, targetIndex, startY, lastClientY, startScrollTop, offsetY, itemHeight, scrollEl }
-let autoScrollRaf = 0
-
-function stopAutoScroll() {
-  if (autoScrollRaf) {
-    cancelAnimationFrame(autoScrollRaf)
-    autoScrollRaf = 0
-  }
-}
-
-function updateDragPosition(clientY) {
-  const st = dragState.value
-  if (!st) return
-  st.lastClientY = clientY
-  const total = visibleCategories.value.length
-  const scrollDelta = st.scrollEl ? st.scrollEl.scrollTop - st.startScrollTop : 0
-  const minOffset = -st.startIndex * st.itemHeight
-  const maxOffset = (total - 1 - st.startIndex) * st.itemHeight
-  const offset = Math.min(maxOffset, Math.max(minOffset, clientY - st.startY + scrollDelta))
-  st.offsetY = offset
-  st.targetIndex = Math.min(
-    total - 1,
-    Math.max(0, st.startIndex + Math.round(offset / st.itemHeight))
-  )
-}
-
-function tickAutoScroll() {
-  const st = dragState.value
-  if (!st || !st.scrollEl) {
-    stopAutoScroll()
-    return
-  }
-  const rect = st.scrollEl.getBoundingClientRect()
-  const edge = 64
-  let speed = 0
-  if (st.lastClientY < rect.top + edge) {
-    speed = -Math.ceil(((rect.top + edge - st.lastClientY) / edge) * 10)
-  } else if (st.lastClientY > rect.bottom - edge) {
-    speed = Math.ceil(((st.lastClientY - (rect.bottom - edge)) / edge) * 10)
-  }
-  if (speed !== 0) {
-    const prevTop = st.scrollEl.scrollTop
-    st.scrollEl.scrollTop += speed
-    if (st.scrollEl.scrollTop !== prevTop) {
-      updateDragPosition(st.lastClientY)
-    }
-  }
-  autoScrollRaf = requestAnimationFrame(tickAutoScroll)
-}
-
-function onDragHandleDown(e, idx) {
-  const rows = catListRef.value?.children
-  if (!rows || !rows.length || !visibleCategories.value[idx]) return
-  if (e.pointerType === 'mouse' && e.button !== 0) return
-  const itemHeight = rows[0].getBoundingClientRect().height
-  if (!itemHeight) return
-
-  const scrollEl = catListRef.value?.closest('main') || null
-  dragState.value = {
-    pointerId: e.pointerId,
-    startIndex: idx,
-    targetIndex: idx,
-    startY: e.clientY,
-    lastClientY: e.clientY,
-    startScrollTop: scrollEl ? scrollEl.scrollTop : 0,
-    offsetY: 0,
-    itemHeight,
-    scrollEl
-  }
-  e.currentTarget.setPointerCapture?.(e.pointerId)
-  e.preventDefault()
-  stopAutoScroll()
-  if (scrollEl) autoScrollRaf = requestAnimationFrame(tickAutoScroll)
-}
-
-function onDragHandleMove(e) {
-  const st = dragState.value
-  if (!st || e.pointerId !== st.pointerId) return
-  updateDragPosition(e.clientY)
-}
-
-async function onDragHandleUp(e) {
-  const st = dragState.value
-  if (!st || e.pointerId !== st.pointerId) return
-  stopAutoScroll()
-  const { startIndex, targetIndex } = st
-  dragState.value = null
-  if (targetIndex === startIndex) return
-
-  const ordered = [...visibleCategories.value]
-  const [moved] = ordered.splice(startIndex, 1)
-  ordered.splice(targetIndex, 0, moved)
-  await reorderCategories(ordered.map((c) => c.id))
-}
-
-function onDragHandleCancel(e) {
-  const st = dragState.value
-  if (!st || e.pointerId !== st.pointerId) return
-  stopAutoScroll()
-  dragState.value = null
-}
-
-function clearDragState() {
-  stopAutoScroll()
-  dragState.value = null
-}
-
 onBeforeUnmount(() => {
-  clearDragState()
   if (reminderApplyTimer) clearTimeout(reminderApplyTimer)
 })
-
-// 拖动项跟随指针，其余项按目标位置让位
-function dragItemStyle(idx) {
-  const st = dragState.value
-  if (!st) return null
-  if (idx === st.startIndex) {
-    return { transform: `translateY(${st.offsetY}px)`, transition: 'none' }
-  }
-  let shift = 0
-  if (st.targetIndex > st.startIndex && idx > st.startIndex && idx <= st.targetIndex) {
-    shift = -st.itemHeight
-  } else if (st.targetIndex < st.startIndex && idx >= st.targetIndex && idx < st.startIndex) {
-    shift = st.itemHeight
-  }
-  return shift ? { transform: `translateY(${shift}px)` } : null
-}
-
-// 分类选择弹窗（供周期账单与快捷模板共用，替代原生 select）
-const catPickerOpen = ref(false)
-const catPickerTarget = ref('rule') // 'rule' | 'tpl'
-const dayGridOpen = ref(false)
-
-// 原生 App 内：系统返回键优先关闭「每月几日」弹层
-useBackClose(dayGridOpen, () => {
-  dayGridOpen.value = false
-})
-
-const catPickerList = computed(() => {
-  const t = catPickerTarget.value === 'rule' ? ruleForm.value.type : tplForm.value.type
-  return t === 'expense' ? expenseCategories.value : incomeCategories.value
-})
-
-const catPickerValue = computed(() =>
-  catPickerTarget.value === 'rule' ? ruleForm.value.categoryId : tplForm.value.categoryId
-)
-
-function openCatPicker(target) {
-  catPickerTarget.value = target
-  catPickerOpen.value = true
-}
-
-function onCatPicked(id) {
-  if (catPickerTarget.value === 'rule') {
-    ruleForm.value.categoryId = id
-  } else {
-    tplForm.value.categoryId = id
-  }
-}
-
-function setRuleType(nextType) {
-  ruleForm.value.type = nextType
-  ruleForm.value.categoryId =
-    (nextType === 'expense' ? expenseCategories.value[0]?.id : incomeCategories.value[0]?.id) || ''
-}
-
-function setTplType(nextType) {
-  tplForm.value.type = nextType
-  tplForm.value.categoryId =
-    (nextType === 'expense' ? expenseCategories.value[0]?.id : incomeCategories.value[0]?.id) || ''
-}
-
-// 快捷模板表单
-const showTplForm = ref(false)
-const tplForm = ref({
-  name: '',
-  type: 'expense',
-  amount: '',
-  categoryId: 'exp_food',
-  note: ''
-})
-
-function openNewTpl() {
-  tplForm.value = {
-    name: '',
-    type: 'expense',
-    amount: '',
-    categoryId: expenseCategories.value[0]?.id || '',
-    note: ''
-  }
-  showTplForm.value = true
-}
-
-async function submitTpl() {
-  if (!tplForm.value.name.trim() || Number(tplForm.value.amount) <= 0) {
-    showToast('请填写模板名称与大于 0 的金额')
-    return
-  }
-  await saveTemplate(tplForm.value)
-  showTplForm.value = false
-  showToast('快捷模板已添加')
-}
-
-// 周期账单表单
-const showRuleForm = ref(false)
-const ruleForm = ref({
-  name: '',
-  type: 'expense',
-  amount: '',
-  categoryId: 'exp_home',
-  dayOfMonth: 1,
-  note: ''
-})
-
-function openNewRule() {
-  ruleForm.value = {
-    name: '',
-    type: 'expense',
-    amount: '',
-    categoryId: expenseCategories.value[0]?.id || '',
-    dayOfMonth: 1,
-    note: ''
-  }
-  showRuleForm.value = true
-}
-
-async function submitRule() {
-  if (!ruleForm.value.name.trim() || Number(ruleForm.value.amount) <= 0) {
-    showToast('请填写周期账单名称与金额')
-    return
-  }
-  await saveRecurringRule(ruleForm.value)
-  showRuleForm.value = false
-  showToast('周期提醒规则已添加')
-}
-
-async function toggleRule(rule) {
-  await saveRecurringRule({ ...rule, enabled: !rule.enabled })
-  showToast(rule.enabled ? '已暂停提醒' : '已开启提醒')
-}
 
 // 导入 JSON 备份（支持合并去重 / 全量覆盖）
 const fileInputEl = ref(null)
@@ -886,10 +379,6 @@ async function onBillFileSelected(e) {
         parsed = null
       }
       if (parsed && parsed.app === 'warm-ledger' && typeof parsed.data === 'object') {
-        // 提前转为内存 File，避免等待确认期间 Android content:// 授权句柄失效
-        const cachedFile = new File([text], file.name || 'warm-ledger-backup.json', {
-          type: 'application/json'
-        })
         openConfirm(
           {
             title: '检测到暖账 JSON 备份',
@@ -898,7 +387,7 @@ async function onBillFileSelected(e) {
           },
           async () => {
             try {
-              await runJsonImport(cachedFile, 'merge')
+              await runJsonImport(text, 'merge')
             } catch (err) {
               showToast(err.message || '导入失败')
             }
@@ -1301,468 +790,10 @@ useBackClose(confirmOpen, closeConfirm)
       </div>
 
       <!-- 1. 自定义分类管理 -->
-      <div v-if="activePage === 'categories'" class="space-y-3">
-      <div class="flex items-center justify-between gap-2">
-        <div class="inline-flex p-1 rounded-full journal-segment">
-          <button
-            class="px-3.5 py-1 rounded-full text-xs font-semibold"
-            :class="catTab === 'expense' ? 'bg-[#FFFDF9] text-[#D95D5D]' : 'text-[#8C7E72]'"
-            @click="catTab = 'expense'"
-          >
-            支出分类
-          </button>
-          <button
-            class="px-3.5 py-1 rounded-full text-xs font-semibold"
-            :class="catTab === 'income' ? 'bg-[#FFFDF9] text-[#529471]' : 'text-[#8C7E72]'"
-            @click="catTab = 'income'"
-          >
-            收入分类
-          </button>
-        </div>
+      <SettingsCategoriesTab v-if="activePage === 'categories'" />
 
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button
-            v-if="visibleCategories.length > 1"
-            type="button"
-            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold active:scale-95 transition whitespace-nowrap"
-            :class="
-              catSortMode
-                ? 'bg-[#3D352E] text-[#FFFDF9]'
-                : 'bg-[#FFFDF9] border border-[#E6DACB] text-[#6B5D52]'
-            "
-            @click="catSortMode = !catSortMode; clearDragState()"
-          >
-            <ArrowUpDown :size="13" />
-            {{ catSortMode ? '完成' : '排序' }}
-          </button>
-          <button
-            v-if="!catSortMode"
-            type="button"
-            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#D97757] text-white text-xs font-semibold active:scale-95 whitespace-nowrap"
-            @click="openNewCat"
-          >
-            <Plus :size="14" />
-            新增分类
-          </button>
-        </div>
-      </div>
-
-      <!-- 新增/编辑分类表单 -->
-      <div v-if="showCatForm" class="journal-card rounded-[22px] p-4 space-y-3 border-[#E6C5B4]">
-        <div class="text-xs font-bold text-[#3D352E]">
-          {{ catForm.id ? '编辑分类' : '新建分类' }}
-        </div>
-        <input
-          v-model="catForm.name"
-          type="text"
-          maxlength="8"
-          placeholder="输入分类名称（如：宠物、咖啡）"
-          class="w-full px-3 py-2 rounded-xl bg-[#FAF5EE] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-        />
-
-        <div>
-          <div class="text-[11px] text-[#8C7E72] mb-1.5">选择徽章配色</div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <button
-              v-for="preset in COLOR_PRESETS"
-              :key="preset.color"
-              class="w-7 h-7 rounded-full border-2 transition"
-              :style="{ backgroundColor: preset.bg, borderColor: catForm.color === preset.color ? preset.color : 'transparent' }"
-              @click="catForm.color = preset.color; catForm.bg = preset.bg"
-            >
-              <span
-                class="block w-3 h-3 rounded-full mx-auto"
-                :style="{ backgroundColor: preset.color }"
-              />
-            </button>
-          </div>
-        </div>
-
-        <div>
-          <div class="text-[11px] text-[#8C7E72] mb-1.5">选择图标</div>
-          <div class="grid grid-cols-6 gap-1.5">
-            <button
-              v-for="ic in ICON_OPTIONS"
-              :key="ic"
-              class="p-0.5 rounded-xl flex items-center justify-center transition"
-              :class="catForm.icon === ic ? 'ring-2 ring-[#D97757] bg-[#FAF5EE]' : ''"
-              @click="catForm.icon = ic"
-            >
-              <CategoryIcon :icon="ic" :color="catForm.color" :bg="catForm.bg" size="md" />
-            </button>
-          </div>
-        </div>
-
-        <div class="flex justify-end gap-2 pt-1">
-          <button
-            class="px-3 py-1.5 rounded-xl bg-[#F3ECE2] text-[#7A6C60] text-xs"
-            @click="showCatForm = false"
-          >
-            取消
-          </button>
-          <button
-            class="px-4 py-1.5 rounded-xl bg-[#D97757] text-white text-xs font-semibold"
-            @click="submitCat"
-          >
-            保存分类
-          </button>
-        </div>
-      </div>
-
-      <!-- 分类列表（默认专注浏览与编辑，防右手误触拖拽；进入「排序」模式后支持 ↑↓ 点按与左侧拖动） -->
-      <div class="text-[11px] text-[#9A8B7E] px-1">
-        {{
-          catSortMode
-            ? '点击右侧 ↑ ↓ 按钮或按住左侧手柄拖动排序，完成后点右上角「完成」。'
-            : '上下滑动浏览全部分类；需要调整显示顺序时请点右上角「排序」。'
-        }}
-      </div>
-      <div
-        ref="catListRef"
-        class="journal-card rounded-[22px] divide-y divide-[#F4ECE1] overflow-hidden"
-      >
-        <div
-          v-for="(cat, idx) in visibleCategories"
-          :key="cat.id"
-          class="flex items-center justify-between px-3.5 h-14 select-none transition-transform duration-150"
-          :class="
-            dragState && dragState.startIndex === idx
-              ? 'relative z-20 bg-[#FFFDF9] rounded-2xl shadow-[0_12px_26px_-14px_rgba(90,60,40,0.45)]'
-              : ''
-          "
-          :style="dragItemStyle(idx)"
-        >
-          <div class="flex items-center gap-3 min-w-0">
-            <button
-              v-if="catSortMode"
-              type="button"
-              class="w-7 h-9 -ml-1 flex items-center justify-center text-[#B9AB9D] touch-none cursor-grab active:cursor-grabbing shrink-0"
-              title="按住拖动调整顺序"
-              aria-label="按住拖动调整顺序"
-              @pointerdown="onDragHandleDown($event, idx)"
-              @pointermove="onDragHandleMove"
-              @pointerup="onDragHandleUp"
-              @pointercancel="onDragHandleCancel"
-            >
-              <GripVertical :size="17" />
-            </button>
-            <CategoryIcon :icon="cat.icon" :color="cat.color" :bg="cat.bg" size="lg" />
-            <span class="text-[13px] font-semibold text-[#3D352E] truncate">{{ cat.name }}</span>
-          </div>
-
-          <div v-if="catSortMode" class="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              :disabled="idx === 0"
-              class="w-7 h-7 rounded-lg bg-[#FAF5EE] text-[#6B5D52] flex items-center justify-center active:scale-95 disabled:opacity-30"
-              title="上移"
-              aria-label="上移"
-              @click="moveCategoryStep(idx, -1)"
-            >
-              <ArrowUp :size="14" />
-            </button>
-            <button
-              type="button"
-              :disabled="idx === visibleCategories.length - 1"
-              class="w-7 h-7 rounded-lg bg-[#FAF5EE] text-[#6B5D52] flex items-center justify-center active:scale-95 disabled:opacity-30"
-              title="下移"
-              aria-label="下移"
-              @click="moveCategoryStep(idx, 1)"
-            >
-              <ArrowDown :size="14" />
-            </button>
-          </div>
-
-          <div v-else class="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              class="w-7 h-7 rounded-lg bg-[#FAF5EE] text-[#7A6C60] flex items-center justify-center"
-              @click="openEditCat(cat)"
-              title="编辑"
-            >
-              <Pencil :size="13" />
-            </button>
-            <button
-              type="button"
-              class="w-7 h-7 rounded-lg bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center"
-              @click="removeCat(cat.id)"
-              title="删除"
-            >
-              <Trash2 :size="13" />
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 2. 快捷模板与周期账单 -->
-    <div v-else-if="activePage === 'automation'" class="space-y-4">
-      <!-- 周期账单提醒 -->
-      <div class="journal-card rounded-[22px] p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-1.5">
-            <Bell :size="15" class="text-[#C7923E]" />
-            <h2 class="text-sm font-bold text-[#3D352E]">周期账单提醒</h2>
-          </div>
-          <button
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FCEEE8] text-[#D97757] text-xs font-semibold"
-            @click="openNewRule"
-          >
-            <Plus :size="13" />
-            添加规则
-          </button>
-        </div>
-        <p class="text-[11px] text-[#9A8B7E]">
-          到期后会在首页弹出“待入账提醒”卡片，由你手动点击确认后再正式入账。
-        </p>
-
-        <div v-if="showRuleForm" class="p-3.5 rounded-2xl bg-[#FAF5EE] border border-[#EFE5D8] space-y-2.5">
-          <!-- 收支分段切换 -->
-          <div class="flex items-center justify-between gap-2">
-            <div class="inline-flex p-0.5 rounded-full bg-[#EFE7DC]">
-              <button
-                type="button"
-                class="px-3.5 py-1 rounded-full text-xs font-semibold transition"
-                :class="
-                  ruleForm.type === 'expense'
-                    ? 'bg-[#FFFDF9] text-[#D95D5D] shadow-2xs'
-                    : 'text-[#8C7E72]'
-                "
-                @click="setRuleType('expense')"
-              >
-                支出
-              </button>
-              <button
-                type="button"
-                class="px-3.5 py-1 rounded-full text-xs font-semibold transition"
-                :class="
-                  ruleForm.type === 'income'
-                    ? 'bg-[#FFFDF9] text-[#529471] shadow-2xs'
-                    : 'text-[#8C7E72]'
-                "
-                @click="setRuleType('income')"
-              >
-                收入
-              </button>
-            </div>
-
-            <!-- 每月几日手账选择按钮 -->
-            <button
-              type="button"
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs font-medium text-[#5B4F45] active:scale-95 transition"
-              @click="dayGridOpen = true"
-            >
-              <CalendarDays :size="13" class="text-[#D97757]" />
-              <span class="num-font">每月 {{ ruleForm.dayOfMonth }} 日</span>
-              <ChevronDown :size="12" class="text-[#9A8B7E]" />
-            </button>
-          </div>
-
-          <div class="grid grid-cols-2 gap-2">
-            <input
-              v-model="ruleForm.name"
-              placeholder="名称（如：房租）"
-              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757]"
-            />
-            <input
-              v-model="ruleForm.amount"
-              type="number"
-              inputmode="decimal"
-              placeholder="金额（元）"
-              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757] num-font"
-            />
-          </div>
-
-          <!-- 自定义分类选择按钮 -->
-          <button
-            type="button"
-            class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] active:bg-[#F5EFE6] transition"
-            @click="openCatPicker('rule')"
-          >
-            <div class="flex items-center gap-2">
-              <CategoryIcon
-                :icon="categoryMap.get(ruleForm.categoryId)?.icon"
-                :color="categoryMap.get(ruleForm.categoryId)?.color"
-                :bg="categoryMap.get(ruleForm.categoryId)?.bg"
-                size="sm"
-              />
-              <span class="text-xs font-medium text-[#3D352E]">
-                {{ categoryMap.get(ruleForm.categoryId)?.name || '选择分类' }}
-              </span>
-            </div>
-            <ChevronDown :size="14" class="text-[#9A8B7E]" />
-          </button>
-
-          <div class="flex justify-end gap-2 pt-0.5">
-            <button class="px-3 py-1.5 rounded-xl bg-[#EAE0D3] text-xs text-[#6B5D52]" @click="showRuleForm = false">
-              取消
-            </button>
-            <button class="px-3.5 py-1.5 rounded-xl bg-[#D97757] text-white text-xs font-semibold active:scale-95" @click="submitRule">
-              保存规则
-            </button>
-          </div>
-        </div>
-
-        <div v-if="recurringRules.length" class="space-y-2">
-          <div
-            v-for="rule in recurringRules"
-            :key="rule.id"
-            class="flex items-center justify-between px-3 py-2.5 rounded-2xl bg-[#FAF5EE]"
-          >
-            <div class="flex items-center gap-2.5 min-w-0">
-              <CategoryIcon
-                :icon="categoryMap.get(rule.categoryId)?.icon"
-                :color="categoryMap.get(rule.categoryId)?.color"
-                :bg="categoryMap.get(rule.categoryId)?.bg"
-                size="sm"
-              />
-              <div class="min-w-0">
-                <div class="text-xs font-semibold text-[#3D352E] truncate">{{ rule.name }}</div>
-                <div class="text-[11px] text-[#8C7E72] num-font">
-                  每月 {{ rule.dayOfMonth }} 日 · ¥{{ formatMoney(rule.amount) }}
-                </div>
-              </div>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <button
-                class="px-2 py-1 rounded-full text-[11px] font-medium"
-                :class="rule.enabled ? 'bg-[#E9F5EE] text-[#529471]' : 'bg-[#EAE0D3] text-[#8C7E72]'"
-                @click="toggleRule(rule)"
-              >
-                {{ rule.enabled ? '开启中' : '已暂停' }}
-              </button>
-              <button
-                class="w-7 h-7 rounded-lg bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center"
-                @click="deleteRecurringRule(rule.id)"
-              >
-                <Trash2 :size="13" />
-              </button>
-            </div>
-          </div>
-        </div>
-        <p v-else class="text-center text-xs text-[#9A8B7E] py-2">
-          暂未添加周期账单（如房租、话费、会员订阅）
-        </p>
-      </div>
-
-      <!-- 一键快捷模板 -->
-      <div class="journal-card rounded-[22px] p-4 space-y-3">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-1.5">
-            <Sparkles :size="15" class="text-[#D97757]" />
-            <h2 class="text-sm font-bold text-[#3D352E]">一键快捷模板</h2>
-          </div>
-          <button
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#FCEEE8] text-[#D97757] text-xs font-semibold"
-            @click="openNewTpl"
-          >
-            <Plus :size="13" />
-            添加模板
-          </button>
-        </div>
-
-        <div v-if="showTplForm" class="p-3.5 rounded-2xl bg-[#FAF5EE] border border-[#EFE5D8] space-y-2.5">
-          <!-- 收支分段切换 -->
-          <div class="inline-flex p-0.5 rounded-full bg-[#EFE7DC]">
-            <button
-              type="button"
-              class="px-3.5 py-1 rounded-full text-xs font-semibold transition"
-              :class="
-                tplForm.type === 'expense'
-                  ? 'bg-[#FFFDF9] text-[#D95D5D] shadow-2xs'
-                  : 'text-[#8C7E72]'
-              "
-              @click="setTplType('expense')"
-            >
-              支出
-            </button>
-            <button
-              type="button"
-              class="px-3.5 py-1 rounded-full text-xs font-semibold transition"
-              :class="
-                tplForm.type === 'income'
-                  ? 'bg-[#FFFDF9] text-[#529471] shadow-2xs'
-                  : 'text-[#8C7E72]'
-              "
-              @click="setTplType('income')"
-            >
-              收入
-            </button>
-          </div>
-
-          <div class="grid grid-cols-2 gap-2">
-            <input
-              v-model="tplForm.name"
-              placeholder="模板名（如：早安拿铁）"
-              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757]"
-            />
-            <input
-              v-model="tplForm.amount"
-              type="number"
-              inputmode="decimal"
-              placeholder="金额（元）"
-              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs text-[#3D352E] placeholder:text-[#B1A396] outline-none focus:border-[#D97757] num-font"
-            />
-          </div>
-
-          <!-- 自定义分类选择按钮 -->
-          <button
-            type="button"
-            class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] active:bg-[#F5EFE6] transition"
-            @click="openCatPicker('tpl')"
-          >
-            <div class="flex items-center gap-2">
-              <CategoryIcon
-                :icon="categoryMap.get(tplForm.categoryId)?.icon"
-                :color="categoryMap.get(tplForm.categoryId)?.color"
-                :bg="categoryMap.get(tplForm.categoryId)?.bg"
-                size="sm"
-              />
-              <span class="text-xs font-medium text-[#3D352E]">
-                {{ categoryMap.get(tplForm.categoryId)?.name || '选择分类' }}
-              </span>
-            </div>
-            <ChevronDown :size="14" class="text-[#9A8B7E]" />
-          </button>
-
-          <div class="flex justify-end gap-2 pt-0.5">
-            <button class="px-3 py-1.5 rounded-xl bg-[#EAE0D3] text-xs text-[#6B5D52]" @click="showTplForm = false">
-              取消
-            </button>
-            <button class="px-3.5 py-1.5 rounded-xl bg-[#D97757] text-white text-xs font-semibold active:scale-95" @click="submitTpl">
-              保存模板
-            </button>
-          </div>
-        </div>
-
-        <div v-if="templates.length" class="space-y-2">
-          <div
-            v-for="tpl in templates"
-            :key="tpl.id"
-            class="flex items-center justify-between px-3 py-2.5 rounded-2xl bg-[#FAF5EE]"
-          >
-            <div class="flex items-center gap-2.5">
-              <CategoryIcon
-                :icon="categoryMap.get(tpl.categoryId)?.icon"
-                :color="categoryMap.get(tpl.categoryId)?.color"
-                :bg="categoryMap.get(tpl.categoryId)?.bg"
-                size="sm"
-              />
-              <div>
-                <div class="text-xs font-semibold text-[#3D352E]">{{ tpl.name }}</div>
-                <div class="text-[11px] text-[#8C7E72] num-font">¥{{ formatMoney(tpl.amount) }}</div>
-              </div>
-            </div>
-            <button
-              class="w-7 h-7 rounded-lg bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center"
-              @click="deleteTemplate(tpl.id)"
-            >
-              <Trash2 :size="13" />
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+      <!-- 2. 快捷模板与周期账单 -->
+      <SettingsAutomationTab v-else-if="activePage === 'automation'" />
 
     <!-- 3. 本地隐私锁 -->
     <div v-else-if="activePage === 'privacy'" class="journal-card rounded-[22px] p-4 space-y-3">
@@ -2041,187 +1072,11 @@ useBackClose(confirmOpen, closeConfirm)
       </div>
 
       <!-- 加密云同步（GitHub 私有库 / WebDAV 备选） -->
-      <div v-else-if="activePage === 'webdav'" class="space-y-3">
-        <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl journal-segment">
-          <button
-            type="button"
-            class="py-1.5 rounded-xl text-xs font-semibold transition"
-            :class="cloudTab === 'github' ? 'bg-[#FFFDF9] text-[#D97757] shadow-2xs' : 'text-[#8C7E72]'"
-            @click="cloudTab = 'github'"
-          >
-            GitHub 私有库（免网盘）
-          </button>
-          <button
-            type="button"
-            class="py-1.5 rounded-xl text-xs font-semibold transition"
-            :class="cloudTab === 'webdav' ? 'bg-[#FFFDF9] text-[#5B84B1] shadow-2xs' : 'text-[#8C7E72]'"
-            @click="cloudTab = 'webdav'"
-          >
-            WebDAV（坚果云等）
-          </button>
-        </div>
-
-        <!-- GitHub 私有仓库端到端加密同步 -->
-        <div v-if="cloudTab === 'github'" class="journal-card rounded-[22px] p-4 space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5">
-              <Cloud :size="15" class="text-[#D97757]" />
-              <h2 class="text-sm font-bold text-[#3D352E]">GitHub 私有库加密同步</h2>
-            </div>
-            <span class="px-2 py-0.5 rounded-full bg-[#FCEEE8] text-[#D97757] text-[10px] font-semibold shrink-0">
-              AES-256 本地加密
-            </span>
-          </div>
-          <p class="text-xs text-[#8C7E72] leading-relaxed">
-            请先在 GitHub 新建一个 <b>Private 私有仓库</b>（勿用公开仓库），并创建仅限该仓库 <code class="px-1 rounded bg-[#F3ECE2]">Contents 读写</code> 权限的 Token。数据在本机加密后再推送，自带历史版本记录。
-          </p>
-
-          <div class="space-y-2">
-            <input
-              v-model="ghCfg.repo"
-              type="text"
-              placeholder="私有仓库（如：用户名/warm-ledger-backup）"
-              class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-            />
-            <div class="grid grid-cols-2 gap-2">
-              <input
-                v-model="ghCfg.branch"
-                type="text"
-                placeholder="分支（默认 main）"
-                class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-              />
-              <input
-                v-model="ghCfg.path"
-                type="text"
-                placeholder="文件名（warm-ledger-backup.enc）"
-                class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-              />
-            </div>
-            <input
-              v-model="ghToken"
-              type="password"
-              placeholder="GitHub Personal Access Token（ghp_ / github_pat_）"
-              class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-            />
-            <input
-              v-model="ghPassphrase"
-              type="password"
-              placeholder="端到端加密口令（至少 4 位，务必牢记）"
-              class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-            />
-            <div class="space-y-1.5 pt-0.5">
-              <label class="flex items-center gap-2 text-[11px] text-[#8C7E72]">
-                <input v-model="ghRememberToken" type="checkbox" class="accent-[#D97757]" />
-                在本机记住 GitHub Token（直连 GitHub，不经过第三方代理）
-              </label>
-              <label class="flex items-center gap-2 text-[11px] text-[#8C7E72]">
-                <input v-model="ghRememberPass" type="checkbox" class="accent-[#D97757]" />
-                在本机记住加密口令（不勾选则每次需手动输入）
-              </label>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-3 gap-2 pt-0.5">
-            <button
-              type="button"
-              class="py-2 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-[11px] font-semibold text-[#5B4F45] active:scale-95 disabled:opacity-50 whitespace-nowrap"
-              :disabled="Boolean(ghBusy)"
-              @click="handleGhTest"
-            >
-              {{ ghBusy === 'test' ? '校验中…' : '校验私有库' }}
-            </button>
-            <button
-              type="button"
-              class="py-2 rounded-xl bg-[#D97757] text-[11px] font-semibold text-white active:scale-95 disabled:opacity-50 whitespace-nowrap"
-              :disabled="Boolean(ghBusy)"
-              @click="handleGhUpload"
-            >
-              {{ ghBusy === 'upload' ? '推送中…' : '加密推送' }}
-            </button>
-            <button
-              type="button"
-              class="py-2 rounded-xl bg-[#FCEEE8] text-[11px] font-semibold text-[#D97757] active:scale-95 disabled:opacity-50 whitespace-nowrap"
-              :disabled="Boolean(ghBusy)"
-              @click="handleGhDownload"
-            >
-              {{ ghBusy === 'download' ? '拉取中…' : '拉取合并' }}
-            </button>
-          </div>
-        </div>
-
-        <!-- WebDAV 端到端加密云备份（支持坚果云） -->
-        <div v-else class="journal-card rounded-[22px] p-4 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-1.5">
-              <Cloud :size="15" class="text-[#5B84B1]" />
-              <h2 class="text-sm font-bold text-[#3D352E]">WebDAV 加密云备份</h2>
-            </div>
-            <span class="px-2 py-0.5 rounded-full bg-[#EEF5FA] text-[#5B84B1] text-[10px] font-semibold">
-              AES-256 本地加密
-            </span>
-          </div>
-          <p class="text-xs text-[#8C7E72] leading-relaxed">
-            上传前在设备本地加密（PBKDF2 + AES-GCM-256），云端只存密文，支持坚果云等 WebDAV 服务。
-          </p>
-
-          <div class="space-y-2">
-            <input
-              v-model="davCfg.url"
-              type="url"
-              placeholder="WebDAV 地址（如 https://dav.jianguoyun.com/dav/）"
-              class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-            />
-            <div class="grid grid-cols-2 gap-2">
-              <input
-                v-model="davCfg.username"
-                type="text"
-                placeholder="账号 / 邮箱"
-                class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-              />
-              <input
-                v-model="davCfg.password"
-                type="password"
-                placeholder="应用密码"
-                class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-              />
-            </div>
-            <input
-              v-model="davPassphrase"
-              type="password"
-              placeholder="加密口令（至少 4 位，务必牢记）"
-              class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-            />
-            <label class="flex items-center gap-2 text-[11px] text-[#8C7E72]">
-              <input v-model="davRememberPass" type="checkbox" class="accent-[#D97757]" />
-              在本机记住加密口令（不勾选则每次需手动输入）
-            </label>
-          </div>
-
-          <div class="grid grid-cols-3 gap-2 pt-0.5">
-            <button
-              class="py-2 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-[11px] font-semibold text-[#5B4F45] active:scale-95 disabled:opacity-50"
-              :disabled="Boolean(davBusy)"
-              @click="handleDavTest"
-            >
-              {{ davBusy === 'test' ? '测试中…' : '测试连接' }}
-            </button>
-            <button
-              class="py-2 rounded-xl bg-[#D97757] text-[11px] font-semibold text-white active:scale-95 disabled:opacity-50"
-              :disabled="Boolean(davBusy)"
-              @click="handleDavUpload"
-            >
-              {{ davBusy === 'upload' ? '上传中…' : '加密上传' }}
-            </button>
-            <button
-              class="py-2 rounded-xl bg-[#FCEEE8] text-[11px] font-semibold text-[#D97757] active:scale-95 disabled:opacity-50"
-              :disabled="Boolean(davBusy)"
-              @click="handleDavDownload"
-            >
-              {{ davBusy === 'download' ? '拉取中…' : '云端拉取合并' }}
-            </button>
-          </div>
-        </div>
-      </div>
+      <SettingsCloudSyncTab
+        v-else-if="activePage === 'webdav'"
+        @backup-done="onCloudBackupDone"
+        @config-changed="refreshCloudSummary"
+      />
 
       <!-- 多账户与资产（可选开关，默认关闭保持极简单账本） -->
       <div v-else-if="activePage === 'accounts'" class="journal-card rounded-[22px] p-4 space-y-2.5">
@@ -2315,127 +1170,10 @@ useBackClose(confirmOpen, closeConfirm)
       </div>
 
       <!-- 应用自动更新 -->
-      <div v-else-if="activePage === 'updater'" class="journal-card rounded-[22px] p-4 space-y-2.5">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-1.5">
-            <RefreshCw :size="15" class="text-[#D97757]" :class="updateChecking ? 'animate-spin' : ''" />
-            <h2 class="text-sm font-bold text-[#3D352E]">应用更新</h2>
-          </div>
-          <span
-            class="px-2 py-0.5 rounded-full text-[10px] font-semibold"
-            :class="isOtaActive ? 'bg-[#E9F5EE] text-[#529471]' : 'bg-[#F3ECE2] text-[#8C7E72]'"
-          >
-            {{ isOtaActive ? '热更新运行中' : '内置版本' }}
-          </span>
-        </div>
-        <p class="text-xs text-[#8C7E72] leading-relaxed">
-          前端小改动推送后可通过轻量热更新秒级生效，原生能力或小组件变更会自动提示下载完整安装包。
-        </p>
-
-        <div class="rounded-xl bg-[#FAF5EE] px-3 py-2 space-y-1 text-[11px] num-font">
-          <div class="flex items-center justify-between">
-            <span class="text-[#8C7E72]">App 安装包版本</span>
-            <span class="text-[#3D352E] font-semibold">
-              {{ currentVersionInfo.nativeVersionName ? `v${currentVersionInfo.nativeVersionName}` : '—' }}
-            </span>
-          </div>
-          <div class="flex items-center justify-between">
-            <span class="text-[#8C7E72]">当前运行版本</span>
-            <span class="text-[#3D352E] font-semibold">
-              {{ webVersionLabel }}
-            </span>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            class="flex-1 py-2.5 rounded-2xl bg-[#D97757] text-white text-xs font-semibold active:scale-95 transition disabled:opacity-50"
-            :disabled="updateChecking"
-            @click="handleCheckUpdate"
-          >
-            {{ updateChecking ? '正在检查更新…' : '检查更新' }}
-          </button>
-          <button
-            v-if="isOtaActive"
-            type="button"
-            class="px-3 py-2.5 rounded-2xl bg-[#F3ECE2] text-xs font-semibold text-[#6B5D52] active:scale-95 transition"
-            @click="confirmResetBuiltInBundle"
-          >
-            恢复内置版本
-          </button>
-        </div>
-
-        <div class="flex items-center justify-between">
-          <span class="text-[11px] text-[#8C7E72]">启动时自动检查更新</span>
-          <button
-            type="button"
-            class="px-3 py-1 rounded-full text-[11px] font-semibold active:scale-95 transition"
-            :class="updaterCfg.autoCheck ? 'bg-[#E9F5EE] text-[#529471]' : 'bg-[#F3ECE2] text-[#8C7E72]'"
-            @click="toggleAutoCheck"
-          >
-            {{ updaterCfg.autoCheck ? '已开启' : '已关闭' }}
-          </button>
-        </div>
-
-        <button
-          type="button"
-          class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-[#FAF5EE] text-[11px] font-medium text-[#6B5D52] active:bg-[#F1E8DC] transition"
-          @click="updaterSrcOpen = !updaterSrcOpen"
-        >
-          <span>更新源设置（默认 GitHub Release，可配国内加速 / EdgeOne）</span>
-          <ChevronDown :size="14" class="transition-transform" :class="updaterSrcOpen ? 'rotate-180' : ''" />
-        </button>
-
-        <div v-if="updaterSrcOpen" class="space-y-2 pt-0.5">
-          <input
-            v-model="updaterCfg.manifestUrl"
-            type="url"
-            placeholder="update.json 地址（如 https://你的域名/update.json）"
-            class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-          />
-          <div>
-            <div class="text-[10px] text-[#9A8B7E] mb-1">国内加速代理（仅作用于 GitHub 绝对地址）</div>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <button
-                v-for="p in MIRROR_PRESETS"
-                :key="p.value"
-                type="button"
-                class="px-2.5 py-1 rounded-full text-[11px] transition active:scale-95"
-                :class="
-                  updaterCfg.mirrorPrefix === p.value
-                    ? 'bg-[#D97757] text-white font-semibold'
-                    : 'bg-[#F5EFE6] text-[#6B5D52]'
-                "
-                @click="updaterCfg.mirrorPrefix = p.value"
-              >
-                {{ p.label }}
-              </button>
-            </div>
-          </div>
-          <input
-            v-model="updaterCfg.mirrorPrefix"
-            placeholder="自定义加速前缀（如 https://ghproxy.net/，留空关闭）"
-            class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-          />
-          <div class="flex gap-2">
-            <button
-              type="button"
-              class="flex-1 py-2 rounded-xl bg-[#F3ECE2] text-[11px] font-semibold text-[#6B5D52] active:scale-95"
-              @click="resetUpdaterSource"
-            >
-              恢复默认
-            </button>
-            <button
-              type="button"
-              class="flex-1 py-2 rounded-xl bg-[#D97757] text-[11px] font-semibold text-white active:scale-95"
-              @click="applyUpdaterSource"
-            >
-              保存更新源
-            </button>
-          </div>
-        </div>
-      </div>
+      <SettingsUpdaterTab
+        v-else-if="activePage === 'updater'"
+        @request-reset-builtin="confirmResetBuiltInBundle"
+      />
 
       <div v-else-if="activePage === 'cleanup'" class="journal-card rounded-[22px] p-4 space-y-2.5">
         <h2 class="text-sm font-bold text-[#3D352E]">体验与清理</h2>
@@ -2471,16 +1209,6 @@ useBackClose(confirmOpen, closeConfirm)
       @change="onFileSelected"
     />
 
-    <!-- 自定义手账分类选择弹窗 -->
-    <CategoryPickerModal
-      :open="catPickerOpen"
-      :categories="catPickerList"
-      :model-value="catPickerValue"
-      title="选择账单分类"
-      @select="onCatPicked"
-      @close="catPickerOpen = false"
-    />
-
     <!-- 微信 / 支付宝 / 通用账单导入预览弹窗 -->
     <BillImportModal
       :open="billImportOpen"
@@ -2495,45 +1223,6 @@ useBackClose(confirmOpen, closeConfirm)
       @close="lockModalOpen = false"
     />
 
-    <!-- 每月几日手账选择弹窗 -->
-    <Teleport to="body">
-      <div
-        v-if="dayGridOpen"
-        class="fixed inset-0 z-[65] flex items-end sm:items-center justify-center bg-[#2E251F]/40 backdrop-blur-[2px] p-0 sm:p-4"
-        @click.self="dayGridOpen = false"
-      >
-        <div class="w-full max-w-[430px] bg-[#FAF7F2] rounded-t-[28px] sm:rounded-[28px] shadow-2xl overflow-hidden safe-bottom">
-          <div class="flex items-center justify-between px-4 py-3.5 border-b border-[#EFE6DA]">
-            <h3 class="text-sm font-bold text-[#3D352E]">选择每月提醒日期</h3>
-            <button
-              class="w-7 h-7 rounded-full bg-[#F2EAE0] text-[#7A6C60] flex items-center justify-center"
-              @click="dayGridOpen = false"
-            >
-              <X :size="16" />
-            </button>
-          </div>
-          <div class="p-4 grid grid-cols-7 gap-1.5">
-            <button
-              v-for="d in 31"
-              :key="d"
-              class="h-9 rounded-xl text-xs font-semibold num-font transition active:scale-95"
-              :class="
-                ruleForm.dayOfMonth === d
-                  ? 'bg-[#D97757] text-white shadow-xs'
-                  : 'bg-[#FFFDF9] border border-[#EFE6DA] text-[#3D352E]'
-              "
-              @click="
-                ruleForm.dayOfMonth = d;
-                dayGridOpen = false
-              "
-            >
-              {{ d }}
-            </button>
-          </div>
-        </div>
-      </div>
-    </Teleport>
-
     <!-- 手账风确认弹窗（替代原生 window.confirm，支持返回键取消） -->
     <Teleport to="body">
       <div
@@ -2543,8 +1232,8 @@ useBackClose(confirmOpen, closeConfirm)
       >
         <div class="w-full max-w-[430px] bg-[#FAF7F2] rounded-t-[28px] sm:rounded-[28px] shadow-2xl overflow-hidden safe-bottom">
           <div class="px-5 pt-5 pb-3 space-y-2">
-            <h3 class="text-sm font-bold text-[#3D352E]">{{ confirmTitle }}</h3>
-            <p class="text-xs text-[#8C7E72] leading-relaxed">{{ confirmMessage }}</p>
+            <h3 class="text-sm font-bold text-[#3D352E] break-words">{{ confirmTitle }}</h3>
+            <p class="text-xs text-[#8C7E72] leading-relaxed break-words [overflow-wrap:anywhere] max-h-[50dvh] overflow-y-auto">{{ confirmMessage }}</p>
           </div>
           <div class="flex gap-2 px-5 pb-5">
             <button

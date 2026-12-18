@@ -49,7 +49,7 @@ export function saveUpdaterConfig(cfg) {
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg))
 }
 
-export function getLastCheckAt() {
+function getLastCheckAt() {
   return Number(localStorage.getItem(LAST_CHECK_KEY) || 0) || 0
 }
 
@@ -95,7 +95,7 @@ export function compareVersions(a, b) {
 /**
  * 为绝对 HTTP(S) 地址叠加国内加速前缀，已包含该前缀时不重复拼接
  */
-export function applyMirrorPrefix(url, mirrorPrefix = '') {
+function applyMirrorPrefix(url, mirrorPrefix = '') {
   const target = String(url || '').trim()
   const rawPrefix = String(mirrorPrefix || '').trim()
   if (!target || !rawPrefix) return target
@@ -109,7 +109,7 @@ export function applyMirrorPrefix(url, mirrorPrefix = '') {
 /**
  * 追加防缓存时间戳参数 _t，保留原有 query 与 hash
  */
-export function withCacheBuster(url) {
+function withCacheBuster(url) {
   const raw = String(url || '').trim()
   if (!raw) return raw
   const hashIdx = raw.indexOf('#')

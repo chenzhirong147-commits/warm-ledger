@@ -69,7 +69,7 @@ function enqueueSchedule(task) {
 }
 
 /** 设定每日固定时间重复提醒（如每晚 21:00），多次快速调用自动串行 */
-export function scheduleDailyReminder({ enabled, hour, minute }) {
+function scheduleDailyReminder({ enabled, hour, minute }) {
   if (!isNativeApp()) return Promise.resolve()
   return enqueueSchedule(async () => {
     await cancelById(DAILY_REMINDER_ID)

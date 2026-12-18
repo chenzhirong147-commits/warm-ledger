@@ -3,7 +3,6 @@ import { ref, computed, watch, h, onMounted, defineAsyncComponent, provide } fro
 import { useRoute, useRouter } from 'vue-router'
 import { ReceiptText, PieChart, PiggyBank, Settings, Plus } from 'lucide-vue-next'
 import HomeView from './HomeView.vue'
-import { legacyShortcut } from '../utils/legacyShortcut'
 
 // 供 KeepAlive 按名称缓存主界面，从记账页返回时保留当前 Tab 与滚动位置
 defineOptions({ name: 'MainShell' })
@@ -35,11 +34,10 @@ const TABS = ['home', 'stats', 'budget', 'settings']
 const route = useRoute()
 const router = useRouter()
 
-// 初始 Tab：支持新快捷方式 ./#/?tab=stats 与旧版 ./?tab=stats
+// 初始 Tab：支持路由参数 ./#/?tab=stats
 function resolveInitialTab() {
   const fromQuery = typeof route.query.tab === 'string' ? route.query.tab : ''
-  const tab = legacyShortcut.tab || fromQuery
-  return TABS.includes(tab) ? tab : 'home'
+  return TABS.includes(fromQuery) ? fromQuery : 'home'
 }
 const activeTab = ref(resolveInitialTab()) // 'home' | 'stats' | 'budget' | 'settings'
 const currentView = computed(() => VIEW_MAP[activeTab.value] || HomeView)
@@ -100,10 +98,6 @@ function prefetchTabs() {
 }
 
 onMounted(() => {
-  // 旧版快捷方式 ./?action=add 走路由跳转到记账页
-  if (legacyShortcut.action === 'add') {
-    router.replace({ name: 'add' })
-  }
   prefetchTabs()
 })
 

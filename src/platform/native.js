@@ -100,13 +100,3 @@ export async function hapticSuccess() {
     // ignore
   }
 }
-
-// 警告触感：输错密码、删除操作
-export async function hapticWarning() {
-  if (!isNativeApp()) return
-  try {
-    await Haptics.notification({ type: NotificationType.Warning })
-  } catch {
-    // ignore
-  }
-}

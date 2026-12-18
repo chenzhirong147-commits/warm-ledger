@@ -6,7 +6,7 @@ import CategoryIcon from '../components/CategoryIcon.vue'
 import DatePickerModal from '../components/DatePickerModal.vue'
 import { useLedger, showToast } from '../composables/useLedger'
 import { hapticLight, hapticSuccess } from '../platform/native'
-import { pickAndSaveReceipt, getReceiptUrl, deleteReceiptFile } from '../platform/receiptPhoto'
+import { pickAndSaveReceipt, getReceiptUrl, deleteReceiptFile, revokeReceiptUrl } from '../platform/receiptPhoto'
 import { getTodayStr, toDateStr } from '../utils/format'
 
 const route = useRoute()
@@ -69,11 +69,15 @@ function dropTempReceipt(path) {
 }
 
 async function refreshReceiptPreview() {
+  const prevUrl = receiptUrl.value
   if (!receiptPath.value) {
     receiptUrl.value = ''
+    revokeReceiptUrl(prevUrl)
     return
   }
-  receiptUrl.value = await getReceiptUrl(receiptPath.value)
+  const nextUrl = await getReceiptUrl(receiptPath.value)
+  receiptUrl.value = nextUrl
+  if (prevUrl && prevUrl !== nextUrl) revokeReceiptUrl(prevUrl)
 }
 
 async function addReceipt(source = 'camera') {
@@ -109,6 +113,7 @@ function removeReceipt() {
     // 原图只在引用层面移除，保存成功后才会物理删除
   }
   receiptPath.value = ''
+  revokeReceiptUrl(receiptUrl.value)
   receiptUrl.value = ''
   receiptPreviewOpen.value = false
 }
@@ -124,8 +129,9 @@ function finalizeReceiptAfterSave(savedPath) {
   originalReceiptPath.value = savedPath || ''
 }
 
-// 离开页面未保存时，清理本次会话产生的未提交临时图（不动原图）
+// 离开页面未保存时，清理本次会话产生的未提交临时图（不动原图）与预览 URL
 onBeforeUnmount(() => {
+  revokeReceiptUrl(receiptUrl.value)
   for (const p of tempReceiptPaths) deleteReceiptFile(p).catch(() => {})
   tempReceiptPaths = []
 })

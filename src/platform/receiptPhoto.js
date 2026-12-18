@@ -1,5 +1,4 @@
 // 小票 / 照片附件：Android 端 Camera + Filesystem 本地文件；Web 端 input[file] + IndexedDB 存储
-import { Capacitor } from '@capacitor/core'
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera'
 import { Filesystem, Directory } from '@capacitor/filesystem'
 import { isNativeApp } from './native'
@@ -94,7 +93,11 @@ export async function pickAndSaveReceipt(source = 'camera') {
           allowEditing: false,
           correctOrientation: true,
           resultType: CameraResultType.DataUrl,
-          source: source === 'gallery' ? CameraSource.Photos : CameraSource.Camera
+          source: source === 'gallery' ? CameraSource.Photos : CameraSource.Camera,
+          promptLabelHeader: '添加小票照片',
+          promptLabelCancel: '取消',
+          promptLabelPhoto: '从相册选择',
+          promptLabelPicture: '立即拍照'
         })
       )
       rawDataUrl = photo?.dataUrl || null
@@ -160,6 +163,13 @@ export async function deleteReceiptFile(path) {
   await storage.deleteReceipt(path).catch(() => {})
 }
 
-export function isCameraPluginAvailable() {
-  return isNativeApp() && typeof Capacitor.isPluginAvailable === 'function'
+/** 释放 Web 端 createObjectURL 分配的内存句柄（原生 dataURL 安全忽略） */
+export function revokeReceiptUrl(url) {
+  if (typeof url === 'string' && url.startsWith('blob:')) {
+    try {
+      URL.revokeObjectURL(url)
+    } catch {
+      // ignore
+    }
+  }
 }

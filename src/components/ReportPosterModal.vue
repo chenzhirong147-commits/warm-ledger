@@ -62,6 +62,9 @@ async function handleSaveOrShare() {
       showToast('海报已保存到本地')
     }
   } catch (err) {
+    if (/cancel/i.test(String(err?.message || ''))) {
+      return
+    }
     showToast(err?.message || '海报保存失败')
   } finally {
     busy.value = false

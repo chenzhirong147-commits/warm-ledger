@@ -3,7 +3,7 @@
 import { CapacitorHttp } from '@capacitor/core'
 import { isNativeApp } from './native'
 import { storage } from '../db/storage'
-import { encryptBackup, decryptBackup } from './webdav'
+import { utf8ToBase64, base64ToUtf8, encryptBackup, decryptBackup } from '../utils/crypto'
 
 const CFG_KEY = 'warm_ledger_github_cfg_v1'
 const DEFAULT_PATH = 'warm-ledger-backup.enc'
@@ -39,24 +39,6 @@ export function getGithubSyncConfig() {
 
 export function saveGithubSyncConfig(cfg) {
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg))
-}
-
-function encodeUtf8ToBase64(text) {
-  const bytes = new TextEncoder().encode(text)
-  let bin = ''
-  const chunk = 0x8000
-  for (let i = 0; i < bytes.length; i += chunk) {
-    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
-  }
-  return btoa(bin)
-}
-
-function decodeBase64ToUtf8(b64) {
-  const clean = String(b64 || '').replace(/\s+/g, '')
-  const bin = atob(clean)
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  return new TextDecoder().decode(bytes)
 }
 
 function parseRepoSlug(rawRepo) {
@@ -106,25 +88,29 @@ async function githubRequest({ method, url, token, data }) {
 
   let status = 0
   let body = ''
-  if (isNativeApp()) {
-    const res = await CapacitorHttp.request({
-      method,
-      url,
-      headers,
-      data: data !== undefined ? JSON.stringify(data) : undefined,
-      responseType: 'text'
-    })
-    status = res.status
-    body = res.data
-  } else {
-    const res = await fetch(url, {
-      method,
-      headers,
-      body: data !== undefined ? JSON.stringify(data) : undefined,
-      cache: 'no-store'
-    })
-    status = res.status
-    body = await res.text()
+  try {
+    if (isNativeApp()) {
+      const res = await CapacitorHttp.request({
+        method,
+        url,
+        headers,
+        data: data !== undefined ? JSON.stringify(data) : undefined,
+        responseType: 'text'
+      })
+      status = res.status
+      body = res.data
+    } else {
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: data !== undefined ? JSON.stringify(data) : undefined,
+        cache: 'no-store'
+      })
+      status = res.status
+      body = await res.text()
+    }
+  } catch {
+    throw new Error('网络请求失败，请检查网络连接（国内访问 GitHub 可能需要代理）')
   }
 
   let json = null
@@ -213,7 +199,7 @@ export async function uploadEncryptedToGithub(cfg, passphrase) {
     token: cfg.token,
     data: {
       message: `backup: 更新暖账加密备份 (${nowStr})`,
-      content: encodeUtf8ToBase64(cipherText),
+      content: utf8ToBase64(cipherText),
       branch,
       ...(existingSha ? { sha: existingSha } : {})
     }
@@ -255,7 +241,7 @@ export async function downloadEncryptedFromGithub(cfg, passphrase) {
 
   let payload
   try {
-    const plainWrapper = decodeBase64ToUtf8(base64Content)
+    const plainWrapper = base64ToUtf8(base64Content)
     payload = JSON.parse(plainWrapper)
   } catch {
     throw new Error('云端文件格式无效，不是暖账加密备份')

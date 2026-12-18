@@ -170,7 +170,7 @@ const loadedText = computed(() => {
             <!-- 错误提示 -->
             <div
               v-if="errorMsg && !downloading"
-              class="rounded-2xl bg-[#FDECEC] border border-[#F5CFCF] px-3.5 py-2.5 text-[11px] text-[#C45050] leading-relaxed"
+              class="rounded-2xl bg-[#FDECEC] border border-[#F5CFCF] px-3.5 py-2.5 text-[11px] text-[#C45050] leading-relaxed break-words [overflow-wrap:anywhere]"
             >
               {{ errorMsg }}
             </div>

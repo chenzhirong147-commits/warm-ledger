@@ -74,7 +74,7 @@ function txFingerprint(tx) {
  * 一级：交易单号 externalId 精确匹配；二级：指纹频次抵消
  * 本地已有 N 笔同指纹仅抵消 N 笔，备份里多出的同日同额账单正常补入
  */
-export function mergeDedupeTransactions(existingTxs, incomingTxs) {
+function mergeDedupeTransactions(existingTxs, incomingTxs) {
   const existingExternalIds = new Set((existingTxs || []).map((t) => t.externalId).filter(Boolean))
   const fpCountMap = new Map()
   for (const t of existingTxs || []) {
@@ -229,11 +229,11 @@ function readViaFileReader(file) {
 
 /**
  * 导入 JSON 备份
- * @param {File} file
+ * @param {File | string} fileOrText - 本地文件或已解密的 JSON 字符串
  * @param {'merge' | 'overwrite'} mode - merge: 保留现有数据并去重合并; overwrite: 全量覆盖
  */
-export async function importJsonBackup(file, mode = 'merge') {
-  const rawText = await readFileAsText(file)
+export async function importJsonBackup(fileOrText, mode = 'merge') {
+  const rawText = typeof fileOrText === 'string' ? fileOrText : await readFileAsText(fileOrText)
   const text = rawText.replace(/^\uFEFF/, '').trim()
   let parsed
   try {

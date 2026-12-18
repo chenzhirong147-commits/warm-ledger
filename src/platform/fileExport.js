@@ -19,13 +19,19 @@ export async function exportTextFile({ content, filename, mimeType, title }) {
   })
 
   // 分享面板同样会把 App 顶到后台，守卫避免返回后被隐私锁误锁
-  await runWithoutAutoLock(() =>
-    Share.share({
-      title: title || '导出账单文件',
-      url: result.uri,
-      dialogTitle: '导出或分享账单文件'
-    })
-  )
+  try {
+    await runWithoutAutoLock(() =>
+      Share.share({
+        title: title || '导出账单文件',
+        url: result.uri,
+        dialogTitle: '导出或分享账单文件'
+      })
+    )
+  } catch (err) {
+    if (!/cancel/i.test(String(err?.message || ''))) {
+      throw err
+    }
+  }
 }
 
 function triggerWebDownload(blob, filename) {

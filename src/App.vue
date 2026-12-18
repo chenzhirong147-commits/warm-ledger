@@ -117,17 +117,21 @@ const shellStyle = isNativeApp()
         </KeepAlive>
       </RouterView>
 
-      <!-- 全局轻提示 Toast（挂载到 body 顶层，绝不被弹窗遮挡） -->
+      <!-- 全局轻提示 Toast（挂载到 body 顶层，绝不被弹窗遮挡；超长提示自动换行不超出屏幕） -->
       <Teleport to="body">
         <Transition name="toast">
           <div
             v-if="toastMessage"
-            class="fixed top-12 left-1/2 -translate-x-1/2 z-[90] px-4 py-2 rounded-full bg-[#3D352E]/95 text-[#FFFDF9] text-xs font-medium shadow-xl whitespace-nowrap inline-flex items-center gap-3"
+            class="fixed left-1/2 -translate-x-1/2 z-[90] max-w-[min(calc(100vw-2rem),398px)] w-max px-4 py-2 rounded-2xl bg-[#3D352E]/95 text-[#FFFDF9] text-xs font-medium shadow-xl inline-flex items-center gap-3"
+            style="top: max(2.75rem, calc(env(safe-area-inset-top, 0px) + 0.75rem))"
           >
-            <span>{{ toastMessage }}</span>
+            <span
+              class="min-w-0 leading-relaxed break-words [overflow-wrap:anywhere]"
+              :class="toastAction ? 'text-left' : 'text-center'"
+            >{{ toastMessage }}</span>
             <button
               v-if="toastAction"
-              class="px-2 py-0.5 rounded-full bg-[#E68A6B] text-white text-[11px] font-semibold active:scale-95 transition"
+              class="px-2.5 py-0.5 rounded-full bg-[#E68A6B] text-white text-[11px] font-semibold active:scale-95 transition shrink-0 whitespace-nowrap"
               @click="triggerToastAction"
             >
               {{ toastAction.label }}

@@ -1,6 +1,4 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-// 必须在创建路由前执行：清理旧版快捷方式附带的 query 参数
-import './utils/legacyShortcut'
 import MainShell from './views/MainShell.vue'
 
 // 记账页按需加载，避免拖慢首屏

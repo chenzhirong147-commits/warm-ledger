@@ -175,7 +175,7 @@ function pad2(n) {
  * 从原始单元格提取精确到秒的交易时间 HH:mm:ss
  * 兼容：字符串（2026-12-15 08:15:32）、Date 对象、Excel 序列号小数部分（导出供烟雾测试）
  */
-export function extractTimePart(raw) {
+function extractTimePart(raw) {
   if (raw == null || raw === '') return ''
   if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
     return `${pad2(raw.getHours())}:${pad2(raw.getMinutes())}:${pad2(raw.getSeconds())}`
@@ -207,7 +207,7 @@ function buildFingerprint(date, type, amount, note) {
  * 二级：指纹频次抵消 —— 本地已有 N 笔同指纹仅抵消 N 笔，第 N+1 笔起视为新账单
  *（不再用 Set 误杀同一文件内同日同额的真实多笔消费）
  */
-export function createImportDedupeState(existingTransactions) {
+function createImportDedupeState(existingTransactions) {
   const existingExternalIds = new Set(
     (existingTransactions || []).map((tx) => tx.externalId).filter(Boolean)
   )
