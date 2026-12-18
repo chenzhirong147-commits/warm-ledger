@@ -9,6 +9,9 @@ const emit = defineEmits(['request-reset-builtin'])
 
 const {
   checking: updateChecking,
+  errorMsg: updateErrorMsg,
+  lastCheckAt,
+  lastRouteLabel,
   currentVersionInfo,
   webVersionLabel,
   checkForUpdate,
@@ -25,8 +28,38 @@ const isOtaActive = computed(
     currentVersionInfo.activeWebVersion !== 'builtin'
 )
 
+const lastCheckLabel = computed(() => {
+  const ts = Number(lastCheckAt.value) || 0
+  if (!ts) return '尚未检查'
+  const diffMin = Math.floor((Date.now() - ts) / 60000)
+  if (diffMin < 1) return '刚刚'
+  if (diffMin < 60) return `${diffMin} 分钟前`
+  const d = new Date(ts)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+})
+
 function handleCheckUpdate() {
   checkForUpdate({ manual: true })
+}
+
+function selectMirrorPreset(p) {
+  updaterCfg.value.mirrorPrefix = p.value
+  updateManifestSource({
+    manifestUrl: updaterCfg.value.manifestUrl,
+    mirrorPrefix: p.value
+  })
+  showToast(`已切换更新线路：${p.label}`)
+}
+
+function useMirrorAndRetry() {
+  const fallback = MIRROR_PRESETS.find((p) => p.value)?.value || ''
+  if (!fallback) return
+  updaterCfg.value.mirrorPrefix = fallback
+  updateManifestSource({
+    manifestUrl: updaterCfg.value.manifestUrl,
+    mirrorPrefix: fallback
+  })
+  handleCheckUpdate()
 }
 
 function toggleAutoCheck() {
@@ -82,6 +115,29 @@ function resetUpdaterSource() {
           {{ webVersionLabel }}
         </span>
       </div>
+      <div class="flex items-center justify-between">
+        <span class="text-[#8C7E72]">最近检查</span>
+        <span class="text-[#3D352E] font-medium">
+          {{ lastCheckLabel }}{{ lastRouteLabel ? ` · ${lastRouteLabel}` : '' }}
+        </span>
+      </div>
+    </div>
+
+    <div
+      v-if="updateErrorMsg"
+      class="rounded-xl bg-[#FDECEC] border border-[#F5CFCF] px-3 py-2 space-y-1.5"
+    >
+      <div class="text-[11px] text-[#C45050] leading-relaxed break-words [overflow-wrap:anywhere]">
+        {{ updateErrorMsg }}
+      </div>
+      <button
+        v-if="!updaterCfg.mirrorPrefix"
+        type="button"
+        class="px-2.5 py-1 rounded-full bg-[#D97757] text-white text-[11px] font-semibold active:scale-95 transition"
+        @click="useMirrorAndRetry"
+      >
+        使用国内加速代理重试
+      </button>
     </div>
 
     <div class="flex items-center gap-2">
@@ -132,7 +188,7 @@ function resetUpdaterSource() {
         class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
       />
       <div>
-        <div class="text-[10px] text-[#9A8B7E] mb-1">国内加速代理（仅作用于 GitHub 绝对地址）</div>
+        <div class="text-[10px] text-[#9A8B7E] mb-1">国内加速代理（不填时直连超时会自动轮询国内镜像）</div>
         <div class="flex items-center gap-1.5 flex-wrap">
           <button
             v-for="p in MIRROR_PRESETS"
@@ -144,7 +200,7 @@ function resetUpdaterSource() {
                 ? 'bg-[#D97757] text-white font-semibold'
                 : 'bg-[#F5EFE6] text-[#6B5D52]'
             "
-            @click="updaterCfg.mirrorPrefix = p.value"
+            @click="selectMirrorPreset(p)"
           >
             {{ p.label }}
           </button>

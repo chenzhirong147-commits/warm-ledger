@@ -1,11 +1,13 @@
 // 应用自动更新状态管理（单例）
 import { ref, reactive, computed } from 'vue'
+import { App } from '@capacitor/app'
 import { showToast } from './useLedger'
 import { isNativeApp } from '../platform/native'
 import {
   getUpdaterConfig,
   saveUpdaterConfig,
   markChecked,
+  getLastCheckAt,
   canAutoCheckNow,
   getWebBuildInfo,
   getNativeAppInfo,
@@ -20,16 +22,21 @@ import {
   addDownloadProgressListener,
   compareVersions,
   resolveAssetUrl,
+  getMirrorCandidates,
+  formatMirrorLabel,
+  resetSessionMirror,
   DEFAULT_MANIFEST_URL
 } from '../platform/updater'
 
 const checking = ref(false)
 const updateModalOpen = ref(false)
-const updateInfo = ref(null) // { kind: 'web' | 'apk', version, currentVersion, size, changelog, url, sha256 }
+const updateInfo = ref(null) // { kind: 'web' | 'apk', version, currentVersion, size, changelog, url, candidateUrls, sha256 }
 const downloading = ref(false)
 const progress = reactive({ stage: '', percent: 0, loaded: 0, total: 0 })
 const errorMsg = ref('')
 const needInstallPermission = ref(false)
+const lastCheckAt = ref(getLastCheckAt())
+const lastRouteLabel = ref('')
 const currentVersionInfo = reactive({
   nativeVersionName: '',
   nativeVersionCode: 0,
@@ -40,6 +47,7 @@ const currentVersionInfo = reactive({
 
 let initialized = false
 let progressListener = null
+let appStateListener = null
 
 async function refreshVersionInfo() {
   const info = await getNativeAppInfo()
@@ -107,16 +115,23 @@ export function useAppUpdater() {
           progress.total = Number(data.total) || 0
         })
       }
+      if (!appStateListener) {
+        appStateListener = App.addListener('appStateChange', ({ isActive }) => {
+          if (isActive) checkForUpdateIfDue()
+        })
+      }
+      // 冷启延迟 2 秒静默检查（仅原生端运行，避免浏览器预览触发 GitHub CORS 报错）
+      setTimeout(checkForUpdateIfDue, 2000)
     } else {
       await refreshVersionInfo()
     }
+  }
 
-    // 启动延迟 2 秒静默检查（1 小时冷却 + 开关控制）
+  function checkForUpdateIfDue() {
+    if (!isNativeApp() || updateModalOpen.value || downloading.value) return
     const cfg = getUpdaterConfig()
     if (cfg.autoCheck && canAutoCheckNow()) {
-      setTimeout(() => {
-        checkForUpdate({ manual: false }).catch(() => {})
-      }, 2000)
+      checkForUpdate({ manual: false }).catch(() => {})
     }
   }
 
@@ -127,8 +142,8 @@ export function useAppUpdater() {
     errorMsg.value = ''
     try {
       const cfg = getUpdaterConfig()
-      // 清单请求同样应用国内加速代理
-      const { body } = await fetchManifest(cfg.manifestUrl, cfg.mirrorPrefix)
+      // 清单请求支持国内镜像自动兜底，并返回实际命中的路线
+      const { body, usedMirrorPrefix } = await fetchManifest(cfg.manifestUrl, cfg.mirrorPrefix)
       let manifest
       try {
         manifest = JSON.parse(body)
@@ -136,6 +151,8 @@ export function useAppUpdater() {
         throw new Error('更新清单格式无效')
       }
       markChecked()
+      lastCheckAt.value = getLastCheckAt() || Date.now()
+      lastRouteLabel.value = formatMirrorLabel(usedMirrorPrefix)
 
       const nativeCode = Number(currentVersionInfo.nativeVersionCode) || 0
       const manifestNativeCode = Number(manifest.nativeVersionCode) || 0
@@ -179,7 +196,19 @@ export function useAppUpdater() {
         return null
       }
 
-      info.url = resolveAssetUrl(cfg.manifestUrl, info.assetPath, cfg.mirrorPrefix)
+      const effectiveMirror = usedMirrorPrefix !== undefined ? usedMirrorPrefix : cfg.mirrorPrefix
+      const mirrorOrder = Array.from(
+        new Set([
+          effectiveMirror,
+          ...(isNativeApp() ? getMirrorCandidates(cfg.manifestUrl, cfg.mirrorPrefix) : [])
+        ])
+      )
+      const candidateUrls = mirrorOrder
+        .map((prefix) => resolveAssetUrl(cfg.manifestUrl, info.assetPath, prefix))
+        .filter((u, idx, arr) => u && arr.indexOf(u) === idx)
+
+      info.url = candidateUrls[0] || resolveAssetUrl(cfg.manifestUrl, info.assetPath, effectiveMirror)
+      info.candidateUrls = candidateUrls
       updateInfo.value = info
       needInstallPermission.value = false
       errorMsg.value = ''
@@ -205,24 +234,48 @@ export function useAppUpdater() {
     progress.loaded = 0
     progress.total = updateInfo.value.size || 0
     try {
-      if (updateInfo.value.kind === 'web') {
-        await applyWebBundle({
-          url: updateInfo.value.url,
-          version: updateInfo.value.rawVersion || updateInfo.value.version.replace(/^v/i, ''),
-          sha256: updateInfo.value.sha256
-        })
-        // 原生侧 setServerBasePath 后 WebView 自动重载到新版本
-      } else {
-        const res = await downloadAndInstallApk({
-          url: updateInfo.value.url,
-          sha256: updateInfo.value.sha256
-        })
-        if (res?.needInstallPermission) {
-          needInstallPermission.value = true
-          showToast('请先允许暖账安装未知应用')
-        } else if (res?.installing) {
-          showToast('下载完成，即将调起系统安装器')
+      const urls =
+        Array.isArray(updateInfo.value.candidateUrls) && updateInfo.value.candidateUrls.length
+          ? updateInfo.value.candidateUrls
+          : [updateInfo.value.url]
+
+      let lastErr = null
+      let succeeded = false
+      for (const targetUrl of urls) {
+        progress.percent = 0
+        progress.loaded = 0
+        try {
+          if (updateInfo.value.kind === 'web') {
+            await applyWebBundle({
+              url: targetUrl,
+              version: updateInfo.value.rawVersion || updateInfo.value.version.replace(/^v/i, ''),
+              sha256: updateInfo.value.sha256
+            })
+            succeeded = true
+            break
+          } else {
+            const res = await downloadAndInstallApk({
+              url: targetUrl,
+              sha256: updateInfo.value.sha256
+            })
+            if (res?.needInstallPermission) {
+              needInstallPermission.value = true
+              showToast('请先允许暖账安装未知应用')
+              succeeded = true
+              break
+            }
+            if (res?.installing) {
+              showToast('下载完成，即将调起系统安装器')
+              succeeded = true
+              break
+            }
+          }
+        } catch (err) {
+          lastErr = err
         }
+      }
+      if (!succeeded && lastErr) {
+        throw lastErr
       }
     } catch (err) {
       errorMsg.value = err?.message || '更新失败'
@@ -301,6 +354,7 @@ export function useAppUpdater() {
     if (mirrorPrefix !== undefined) {
       cfg.mirrorPrefix = String(mirrorPrefix).trim()
     }
+    resetSessionMirror()
     saveUpdaterConfig(cfg)
   }
 
@@ -312,6 +366,8 @@ export function useAppUpdater() {
     progress,
     errorMsg,
     needInstallPermission,
+    lastCheckAt,
+    lastRouteLabel,
     currentVersionInfo,
     versionLabel,
     webVersionLabel,

@@ -20,7 +20,14 @@ export const MIRROR_PRESETS = [
 
 const CFG_KEY = 'warm_ledger_updater_cfg_v1'
 const LAST_CHECK_KEY = 'warm_ledger_updater_last_check_at'
-const CHECK_COOLDOWN_MS = 60 * 60 * 1000 // 1 小时冷却防刷
+const CHECK_COOLDOWN_MS = 15 * 60 * 1000 // 15 分钟冷却防刷
+
+// 会话级已验证可用的加速前缀：同一会话内后续清单与资源下载直接复用，避免重复等待直连超时
+let sessionPreferredMirror = null
+
+export function resetSessionMirror() {
+  sessionPreferredMirror = null
+}
 
 export function getUpdaterConfig() {
   try {
@@ -49,7 +56,7 @@ export function saveUpdaterConfig(cfg) {
   localStorage.setItem(CFG_KEY, JSON.stringify(cfg))
 }
 
-function getLastCheckAt() {
+export function getLastCheckAt() {
   return Number(localStorage.getItem(LAST_CHECK_KEY) || 0) || 0
 }
 
@@ -128,6 +135,42 @@ function withCacheBuster(url) {
   return `${base}?${params.join('&')}${hash}`
 }
 
+export function isGithubAssetUrl(url) {
+  return /^https?:\/\/(?:github\.com|raw\.githubusercontent\.com|objects\.githubusercontent\.com|release-assets\.githubusercontent\.com)\//i.test(
+    String(url || '').trim()
+  )
+}
+
+/**
+ * 生成可尝试的镜像前缀顺序：
+ * - 用户显式配置了加速前缀时，严格按用户配置执行
+ * - 留空（默认）且目标为 GitHub 地址时：优先复用本会话已成功前缀，其次尝试直连与内置国内镜像兜底
+ */
+export function getMirrorCandidates(targetUrl, preferredMirror = '') {
+  const explicit = String(preferredMirror || '').trim()
+  if (explicit) return [explicit]
+  const resolved = resolveAssetUrl(targetUrl, targetUrl, '')
+  if (!isGithubAssetUrl(resolved) && !isGithubAssetUrl(targetUrl)) return ['']
+  const list = []
+  if (sessionPreferredMirror !== null) list.push(sessionPreferredMirror)
+  list.push('')
+  for (const p of MIRROR_PRESETS) {
+    if (p.value) list.push(p.value)
+  }
+  return Array.from(new Set(list))
+}
+
+export function formatMirrorLabel(prefix = '') {
+  const clean = String(prefix || '').trim()
+  if (!clean) return 'GitHub 直连'
+  const hit = MIRROR_PRESETS.find((p) => p.value === clean)
+  if (hit) return hit.label.replace(/\s*（.*?）/, '')
+  try {
+    return new URL(clean).host
+  } catch {
+    return clean
+  }
+}
 /**
  * 基于 update.json 所在目录解析资源地址，支持：
  * - 相对路径（与 update.json 同目录）
@@ -213,15 +256,21 @@ export async function cleanupLegacyServiceWorker() {
 
 // ===== 清单拉取 =====
 
-export async function fetchManifest(url, mirrorPrefix = '') {
+async function fetchSingleManifest(url, mirrorPrefix = '') {
   // 清单请求同样走加速代理，并带防缓存时间戳穿透 CDN/代理缓存
   const cleanUrl = applyMirrorPrefix(url, mirrorPrefix)
   const requestUrl = withCacheBuster(cleanUrl)
   if (isNativeApp()) {
     const res = await AppUpdater.fetchManifest({ url: requestUrl })
+    const body = res?.body || ''
+    // 部分公共反代异常时会返回 HTML 错误页，严格校验为 JSON 对象才放行
+    const trimmed = String(body).trim()
+    if (!trimmed.startsWith('{')) {
+      throw new Error('更新清单返回格式异常')
+    }
     const baseIdx = cleanUrl.lastIndexOf('/')
     const fallbackBase = baseIdx >= 0 ? cleanUrl.slice(0, baseIdx + 1) : cleanUrl
-    return { body: res?.body || '', baseUrl: res?.baseUrl || fallbackBase }
+    return { body, baseUrl: res?.baseUrl || fallbackBase, usedMirrorPrefix: mirrorPrefix }
   }
   // Web 端降级：直接 fetch（需服务端允许 CORS）
   const res = await fetch(requestUrl, { cache: 'no-store' })
@@ -229,7 +278,34 @@ export async function fetchManifest(url, mirrorPrefix = '') {
   const body = await res.text()
   const baseIdx = cleanUrl.lastIndexOf('/')
   const baseUrl = baseIdx >= 0 ? cleanUrl.slice(0, baseIdx + 1) : cleanUrl
-  return { body, baseUrl }
+  return { body, baseUrl, usedMirrorPrefix: mirrorPrefix }
+}
+
+/**
+ * 拉取 update.json 清单：
+ * 原生端当用户未指定镜像时，直连 GitHub 超时/失败会自动轮询内置国内镜像兜底
+ */
+export async function fetchManifest(url, mirrorPrefix = '') {
+  const candidates = isNativeApp()
+    ? getMirrorCandidates(url, mirrorPrefix)
+    : [String(mirrorPrefix || '').trim()]
+
+  let lastErr = null
+  for (const prefix of candidates) {
+    try {
+      const res = await fetchSingleManifest(url, prefix)
+      if (!String(mirrorPrefix || '').trim()) {
+        sessionPreferredMirror = prefix
+      }
+      return res
+    } catch (err) {
+      lastErr = err
+    }
+  }
+  if (candidates.length > 1) {
+    throw new Error('GitHub 直连与国内镜像均暂时不可用，请检查网络或配置自定义更新源')
+  }
+  throw lastErr || new Error('获取更新信息失败')
 }
 
 // ===== 轨道 A：OTA 热更新 =====
