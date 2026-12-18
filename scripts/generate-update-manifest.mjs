@@ -3,8 +3,8 @@
 //   WEB_ZIP=release-assets/warm-ledger-web.zip APK_FILE=release-assets/warm-ledger-app.apk \
 //   OUT_DIR=release-assets WEB_VERSION=1.0.0+42 NATIVE_VERSION_CODE=2 node scripts/generate-update-manifest.mjs
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
-import { resolve, dirname, join } from 'node:path'
+import { createReadStream, existsSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
+import { resolve, join } from 'node:path'
 import { execSync } from 'node:child_process'
 
 function sha256File(filePath) {
@@ -51,11 +51,20 @@ async function main() {
   const webSize = statSync(webZipPath).size
   const apkSize = statSync(apkPath).size
 
+  let pkgVersion = ''
+  try {
+    pkgVersion = JSON.parse(readFileSync(resolve('package.json'), 'utf8')).version || ''
+  } catch {
+    pkgVersion = ''
+  }
+  const apkVersionName = (process.env.APP_VERSION || pkgVersion || '').trim()
+
   const manifest = {
     app: 'warm-ledger',
     schema: 1,
     version: webVersion,
     webVersion,
+    apkVersionName,
     nativeVersionCode,
     webUrl: webUrlName,
     webSize,

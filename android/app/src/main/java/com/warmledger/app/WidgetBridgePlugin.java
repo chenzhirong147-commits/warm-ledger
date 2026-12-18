@@ -29,11 +29,15 @@ public class WidgetBridgePlugin extends Plugin {
         }
         final int finalColor = parsedColor;
         getBridge().executeOnMainThread(() -> {
-            MainActivity.applySystemBarsAppearance(
-                    getActivity(),
-                    dark,
-                    finalColor,
-                    getBridge() != null ? getBridge().getWebView() : null);
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).updateSystemBarsState(dark, finalColor);
+            } else {
+                MainActivity.applySystemBarsAppearance(
+                        getActivity(),
+                        dark,
+                        finalColor,
+                        getBridge() != null ? getBridge().getWebView() : null);
+            }
             call.resolve();
         });
     }

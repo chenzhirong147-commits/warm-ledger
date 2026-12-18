@@ -5,6 +5,7 @@ import { StatusBar } from '@capacitor/status-bar'
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics'
 import { showToast } from '../composables/useLedger'
 import { usePrivacyLock } from '../composables/usePrivacyLock'
+import { reapplyThemeBars } from '../composables/useTheme'
 
 export function isNativeApp() {
   return typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform()
@@ -22,9 +23,9 @@ export async function initNativeShell(router) {
   shellInitialized = true
 
   try {
-    // 仅固定铺满策略；状态栏深浅色统一由 useTheme() 单一事实源同步
+    // capacitor.config.json 已预设 overlaysWebView: false；这里仅保证显示并重申主题栏对比度（避免 setOverlaysWebView 覆写色值）
     await StatusBar.show()
-    await StatusBar.setOverlaysWebView({ overlay: false })
+    await reapplyThemeBars()
   } catch {
     // 个别 ROM 不支持状态栏定制时静默降级
   }

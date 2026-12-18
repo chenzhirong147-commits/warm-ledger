@@ -54,6 +54,13 @@ import {
   uploadEncryptedBackup,
   downloadEncryptedBackup
 } from '../platform/webdav'
+import {
+  getGithubSyncConfig,
+  saveGithubSyncConfig,
+  testGithubConnection,
+  uploadEncryptedToGithub,
+  downloadEncryptedFromGithub
+} from '../platform/githubSync'
 import { useAppUpdater } from '../composables/useAppUpdater'
 import { getUpdaterConfig, DEFAULT_MANIFEST_URL, MIRROR_PRESETS } from '../platform/updater'
 import {
@@ -118,6 +125,7 @@ const {
   checking: updateChecking,
   updateInfo,
   currentVersionInfo,
+  versionLabel,
   checkForUpdate,
   resetBuiltInBundle,
   setAutoCheck,
@@ -194,6 +202,86 @@ async function removeAccount(acc) {
     showToast(err.message || '删除失败')
   }
 }
+
+// ===== 加密云同步（GitHub 私有仓库 + WebDAV 备选） =====
+const cloudTab = ref('github') // 'github' | 'webdav'
+const ghCfg = ref(getGithubSyncConfig())
+const ghToken = ref(ghCfg.value.token || '')
+const ghRememberToken = ref(ghCfg.value.saveToken)
+const ghPassphrase = ref(ghCfg.value.passphrase || '')
+const ghRememberPass = ref(ghCfg.value.savePassphrase)
+const ghBusy = ref('') // '' | 'test' | 'upload' | 'download'
+
+function persistGhCfg() {
+  saveGithubSyncConfig({
+    ...ghCfg.value,
+    saveToken: ghRememberToken.value,
+    token: ghRememberToken.value ? ghToken.value : '',
+    savePassphrase: ghRememberPass.value,
+    passphrase: ghRememberPass.value ? ghPassphrase.value : ''
+  })
+}
+
+function getGhRuntimeCfg() {
+  return {
+    ...ghCfg.value,
+    token: ghToken.value
+  }
+}
+
+async function handleGhTest() {
+  if (ghBusy.value) return
+  ghBusy.value = 'test'
+  try {
+    persistGhCfg()
+    const res = await testGithubConnection(getGhRuntimeCfg())
+    showToast(`私有库 ${res.slug}（${res.branch}）校验通过`)
+  } catch (err) {
+    showToast(err.message || '连接失败')
+  } finally {
+    ghBusy.value = ''
+  }
+}
+
+async function handleGhUpload() {
+  if (ghBusy.value) return
+  if (ghPassphrase.value.length < 4) {
+    showToast('请先设置至少 4 位加密口令')
+    return
+  }
+  ghBusy.value = 'upload'
+  try {
+    persistGhCfg()
+    await uploadEncryptedToGithub(getGhRuntimeCfg(), ghPassphrase.value)
+    markBackupDone()
+    lastBackupLabel.value = formatBackupTime(getLastBackupAt())
+    showToast('已在本机加密并推送到 GitHub 私有库')
+  } catch (err) {
+    showToast(err.message || '推送失败')
+  } finally {
+    ghBusy.value = ''
+  }
+}
+
+async function handleGhDownload() {
+  if (ghBusy.value) return
+  ghBusy.value = 'download'
+  try {
+    persistGhCfg()
+    const text = await downloadEncryptedFromGithub(getGhRuntimeCfg(), ghPassphrase.value)
+    const file = new File([text], 'github-backup.json', { type: 'application/json' })
+    const res = await importJsonBackup(file, 'merge')
+    await reloadAll()
+    showToast(`GitHub 拉取成功：新增 ${res.added} 条，跳过重复 ${res.skipped} 条`)
+  } catch (err) {
+    showToast(err.message || '拉取失败')
+  } finally {
+    ghBusy.value = ''
+  }
+}
+
+const ghConfigured = computed(() => Boolean(ghCfg.value.repo.trim() && ghToken.value.trim()))
+const davConfigured = computed(() => Boolean(davCfg.value.url.trim() && davCfg.value.username.trim()))
 
 // ===== WebDAV 端到端加密云备份（支持坚果云） =====
 const davCfg = ref(getWebdavConfig())
@@ -371,7 +459,7 @@ const SUBPAGE_TITLES = {
   automation: '模板与周期账单',
   accounts: '多账户与资产',
   backup: '本地备份与导出',
-  webdav: 'WebDAV 加密云同步',
+  webdav: '加密云同步',
   privacy: '本地隐私锁',
   reminder: '每日记账提醒',
   updater: '应用更新',
@@ -1069,14 +1157,14 @@ useBackClose(confirmOpen, closeConfirm)
               <span class="w-8 h-8 rounded-xl bg-[#EEF5FA] text-[#5B84B1] flex items-center justify-center shrink-0">
                 <Cloud :size="15" />
               </span>
-              <span class="text-[13px] font-semibold text-[#3D352E]">WebDAV 加密云同步</span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">加密云同步（GitHub / WebDAV）</span>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
               <span
                 class="text-[11px]"
-                :class="davCfg.url ? 'text-[#529471] font-medium' : 'text-[#9A8B7E]'"
+                :class="ghConfigured || davConfigured ? 'text-[#529471] font-medium' : 'text-[#9A8B7E]'"
               >
-                {{ davCfg.url ? '已配置' : '未配置' }}
+                {{ ghConfigured ? 'GitHub 已配置' : davConfigured ? 'WebDAV 已配置' : '未配置' }}
               </span>
               <ChevronRight :size="15" class="text-[#B1A396]" />
             </div>
@@ -1157,11 +1245,24 @@ useBackClose(confirmOpen, closeConfirm)
                 class="text-[11px] num-font"
                 :class="updateInfo ? 'text-[#D97757] font-semibold' : 'text-[#9A8B7E]'"
               >
-                {{ updateInfo ? `有新版本 ${updateInfo.version}` : isOtaActive ? currentVersionInfo.activeWebVersion : currentVersionInfo.webVersion }}
+                {{ updateInfo ? `发现新版本 ${updateInfo.version}` : versionLabel }}
               </span>
               <ChevronRight :size="15" class="text-[#B1A396]" />
             </div>
           </button>
+
+          <div
+            v-else
+            class="w-full flex items-center justify-between gap-3 px-3.5 py-3 text-left"
+          >
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-xl bg-[#FCEEE8] text-[#D97757] flex items-center justify-center shrink-0">
+                <Sparkles :size="15" />
+              </span>
+              <span class="text-[13px] font-semibold text-[#3D352E]">当前版本</span>
+            </div>
+            <span class="text-[11px] text-[#9A8B7E] num-font shrink-0">{{ versionLabel }}</span>
+          </div>
 
           <button
             type="button"
@@ -1938,76 +2039,186 @@ useBackClose(confirmOpen, closeConfirm)
         </div>
       </div>
 
-      <!-- WebDAV 端到端加密云备份（支持坚果云） -->
-      <div v-else-if="activePage === 'webdav'" class="journal-card rounded-[22px] p-4 space-y-2.5">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-1.5">
-            <Cloud :size="15" class="text-[#5B84B1]" />
-            <h2 class="text-sm font-bold text-[#3D352E]">WebDAV 加密云备份</h2>
-          </div>
-          <span class="px-2 py-0.5 rounded-full bg-[#EEF5FA] text-[#5B84B1] text-[10px] font-semibold">
-            AES-256 本地加密
-          </span>
+      <!-- 加密云同步（GitHub 私有库 / WebDAV 备选） -->
+      <div v-else-if="activePage === 'webdav'" class="space-y-3">
+        <div class="grid grid-cols-2 gap-1.5 p-1 rounded-2xl journal-segment">
+          <button
+            type="button"
+            class="py-1.5 rounded-xl text-xs font-semibold transition"
+            :class="cloudTab === 'github' ? 'bg-[#FFFDF9] text-[#D97757] shadow-2xs' : 'text-[#8C7E72]'"
+            @click="cloudTab = 'github'"
+          >
+            GitHub 私有库（免网盘）
+          </button>
+          <button
+            type="button"
+            class="py-1.5 rounded-xl text-xs font-semibold transition"
+            :class="cloudTab === 'webdav' ? 'bg-[#FFFDF9] text-[#5B84B1] shadow-2xs' : 'text-[#8C7E72]'"
+            @click="cloudTab = 'webdav'"
+          >
+            WebDAV（坚果云等）
+          </button>
         </div>
-        <p class="text-xs text-[#8C7E72] leading-relaxed">
-          上传前在设备本地加密（PBKDF2 + AES-GCM-256），云端只存密文，支持坚果云等 WebDAV 服务。
-        </p>
 
-        <div class="space-y-2">
-          <input
-            v-model="davCfg.url"
-            type="url"
-            placeholder="WebDAV 地址（如 https://dav.jianguoyun.com/dav/）"
-            class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-          />
-          <div class="grid grid-cols-2 gap-2">
+        <!-- GitHub 私有仓库端到端加密同步 -->
+        <div v-if="cloudTab === 'github'" class="journal-card rounded-[22px] p-4 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <Cloud :size="15" class="text-[#D97757]" />
+              <h2 class="text-sm font-bold text-[#3D352E]">GitHub 私有库加密同步</h2>
+            </div>
+            <span class="px-2 py-0.5 rounded-full bg-[#FCEEE8] text-[#D97757] text-[10px] font-semibold shrink-0">
+              AES-256 本地加密
+            </span>
+          </div>
+          <p class="text-xs text-[#8C7E72] leading-relaxed">
+            请先在 GitHub 新建一个 <b>Private 私有仓库</b>（勿用公开仓库），并创建仅限该仓库 <code class="px-1 rounded bg-[#F3ECE2]">Contents 读写</code> 权限的 Token。数据在本机加密后再推送，自带历史版本记录。
+          </p>
+
+          <div class="space-y-2">
             <input
-              v-model="davCfg.username"
+              v-model="ghCfg.repo"
               type="text"
-              placeholder="账号 / 邮箱"
-              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+              placeholder="私有仓库（如：用户名/warm-ledger-backup）"
+              class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+            />
+            <div class="grid grid-cols-2 gap-2">
+              <input
+                v-model="ghCfg.branch"
+                type="text"
+                placeholder="分支（默认 main）"
+                class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+              />
+              <input
+                v-model="ghCfg.path"
+                type="text"
+                placeholder="文件名（warm-ledger-backup.enc）"
+                class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+              />
+            </div>
+            <input
+              v-model="ghToken"
+              type="password"
+              placeholder="GitHub Personal Access Token（ghp_ / github_pat_）"
+              class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
             />
             <input
-              v-model="davCfg.password"
+              v-model="ghPassphrase"
               type="password"
-              placeholder="应用密码"
-              class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+              placeholder="端到端加密口令（至少 4 位，务必牢记）"
+              class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
             />
+            <div class="space-y-1.5 pt-0.5">
+              <label class="flex items-center gap-2 text-[11px] text-[#8C7E72]">
+                <input v-model="ghRememberToken" type="checkbox" class="accent-[#D97757]" />
+                在本机记住 GitHub Token（直连 GitHub，不经过第三方代理）
+              </label>
+              <label class="flex items-center gap-2 text-[11px] text-[#8C7E72]">
+                <input v-model="ghRememberPass" type="checkbox" class="accent-[#D97757]" />
+                在本机记住加密口令（不勾选则每次需手动输入）
+              </label>
+            </div>
           </div>
-          <input
-            v-model="davPassphrase"
-            type="password"
-            placeholder="加密口令（至少 4 位，务必牢记）"
-            class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
-          />
-          <label class="flex items-center gap-2 text-[11px] text-[#8C7E72]">
-            <input v-model="davRememberPass" type="checkbox" class="accent-[#D97757]" />
-            在本机记住加密口令（不勾选则每次需手动输入）
-          </label>
+
+          <div class="grid grid-cols-3 gap-2 pt-0.5">
+            <button
+              type="button"
+              class="py-2 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-[11px] font-semibold text-[#5B4F45] active:scale-95 disabled:opacity-50 whitespace-nowrap"
+              :disabled="Boolean(ghBusy)"
+              @click="handleGhTest"
+            >
+              {{ ghBusy === 'test' ? '校验中…' : '校验私有库' }}
+            </button>
+            <button
+              type="button"
+              class="py-2 rounded-xl bg-[#D97757] text-[11px] font-semibold text-white active:scale-95 disabled:opacity-50 whitespace-nowrap"
+              :disabled="Boolean(ghBusy)"
+              @click="handleGhUpload"
+            >
+              {{ ghBusy === 'upload' ? '推送中…' : '加密推送' }}
+            </button>
+            <button
+              type="button"
+              class="py-2 rounded-xl bg-[#FCEEE8] text-[11px] font-semibold text-[#D97757] active:scale-95 disabled:opacity-50 whitespace-nowrap"
+              :disabled="Boolean(ghBusy)"
+              @click="handleGhDownload"
+            >
+              {{ ghBusy === 'download' ? '拉取中…' : '拉取合并' }}
+            </button>
+          </div>
         </div>
 
-        <div class="grid grid-cols-3 gap-2 pt-0.5">
-          <button
-            class="py-2 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-[11px] font-semibold text-[#5B4F45] active:scale-95 disabled:opacity-50"
-            :disabled="Boolean(davBusy)"
-            @click="handleDavTest"
-          >
-            {{ davBusy === 'test' ? '测试中…' : '测试连接' }}
-          </button>
-          <button
-            class="py-2 rounded-xl bg-[#D97757] text-[11px] font-semibold text-white active:scale-95 disabled:opacity-50"
-            :disabled="Boolean(davBusy)"
-            @click="handleDavUpload"
-          >
-            {{ davBusy === 'upload' ? '上传中…' : '加密上传' }}
-          </button>
-          <button
-            class="py-2 rounded-xl bg-[#FCEEE8] text-[11px] font-semibold text-[#D97757] active:scale-95 disabled:opacity-50"
-            :disabled="Boolean(davBusy)"
-            @click="handleDavDownload"
-          >
-            {{ davBusy === 'download' ? '拉取中…' : '云端拉取合并' }}
-          </button>
+        <!-- WebDAV 端到端加密云备份（支持坚果云） -->
+        <div v-else class="journal-card rounded-[22px] p-4 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-1.5">
+              <Cloud :size="15" class="text-[#5B84B1]" />
+              <h2 class="text-sm font-bold text-[#3D352E]">WebDAV 加密云备份</h2>
+            </div>
+            <span class="px-2 py-0.5 rounded-full bg-[#EEF5FA] text-[#5B84B1] text-[10px] font-semibold">
+              AES-256 本地加密
+            </span>
+          </div>
+          <p class="text-xs text-[#8C7E72] leading-relaxed">
+            上传前在设备本地加密（PBKDF2 + AES-GCM-256），云端只存密文，支持坚果云等 WebDAV 服务。
+          </p>
+
+          <div class="space-y-2">
+            <input
+              v-model="davCfg.url"
+              type="url"
+              placeholder="WebDAV 地址（如 https://dav.jianguoyun.com/dav/）"
+              class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+            />
+            <div class="grid grid-cols-2 gap-2">
+              <input
+                v-model="davCfg.username"
+                type="text"
+                placeholder="账号 / 邮箱"
+                class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+              />
+              <input
+                v-model="davCfg.password"
+                type="password"
+                placeholder="应用密码"
+                class="px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+              />
+            </div>
+            <input
+              v-model="davPassphrase"
+              type="password"
+              placeholder="加密口令（至少 4 位，务必牢记）"
+              class="w-full px-3 py-2 rounded-xl bg-[#FFFDF9] border border-[#E6DACB] text-xs outline-none focus:border-[#D97757]"
+            />
+            <label class="flex items-center gap-2 text-[11px] text-[#8C7E72]">
+              <input v-model="davRememberPass" type="checkbox" class="accent-[#D97757]" />
+              在本机记住加密口令（不勾选则每次需手动输入）
+            </label>
+          </div>
+
+          <div class="grid grid-cols-3 gap-2 pt-0.5">
+            <button
+              class="py-2 rounded-xl bg-[#FAF5EE] border border-[#EDE3D6] text-[11px] font-semibold text-[#5B4F45] active:scale-95 disabled:opacity-50"
+              :disabled="Boolean(davBusy)"
+              @click="handleDavTest"
+            >
+              {{ davBusy === 'test' ? '测试中…' : '测试连接' }}
+            </button>
+            <button
+              class="py-2 rounded-xl bg-[#D97757] text-[11px] font-semibold text-white active:scale-95 disabled:opacity-50"
+              :disabled="Boolean(davBusy)"
+              @click="handleDavUpload"
+            >
+              {{ davBusy === 'upload' ? '上传中…' : '加密上传' }}
+            </button>
+            <button
+              class="py-2 rounded-xl bg-[#FCEEE8] text-[11px] font-semibold text-[#D97757] active:scale-95 disabled:opacity-50"
+              :disabled="Boolean(davBusy)"
+              @click="handleDavDownload"
+            >
+              {{ davBusy === 'download' ? '拉取中…' : '云端拉取合并' }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -2124,13 +2335,13 @@ useBackClose(confirmOpen, closeConfirm)
           <div class="flex items-center justify-between">
             <span class="text-[#8C7E72]">App 原生版本</span>
             <span class="text-[#3D352E] font-semibold">
-              {{ currentVersionInfo.nativeVersionName || '—' }}（{{ currentVersionInfo.nativeVersionCode || 0 }}）
+              {{ currentVersionInfo.nativeVersionName ? `v${currentVersionInfo.nativeVersionName}` : '—' }}（构建 #{{ currentVersionInfo.nativeVersionCode || 0 }}）
             </span>
           </div>
           <div class="flex items-center justify-between">
             <span class="text-[#8C7E72]">前端资源版本</span>
             <span class="text-[#3D352E] font-semibold">
-              {{ isOtaActive ? currentVersionInfo.activeWebVersion : `${currentVersionInfo.webVersion}（内置）` }}
+              {{ isOtaActive ? `${currentVersionInfo.activeWebVersion}（热更新）` : `v${currentVersionInfo.webVersion}（内置）` }}
             </span>
           </div>
         </div>

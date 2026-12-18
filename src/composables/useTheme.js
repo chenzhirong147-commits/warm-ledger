@@ -38,6 +38,24 @@ export const isDarkTheme = computed(
 
 let applied = false
 
+async function syncNativeBars(dark) {
+  if (!isNativeApp()) return
+  const bgColor = dark ? '#1C1815' : '#FAF6F0'
+  try {
+    await StatusBar.show()
+    await StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light })
+    await StatusBar.setBackgroundColor({ color: bgColor })
+  } catch {
+    // 忽略不支持状态栏插件的设备
+  }
+  // 串行调用原生同步作为最终事实源：清除对比度灰膜并确保 Android 15 Edge-to-Edge 底色与图标对比度
+  WidgetBridge.syncSystemBars({ dark, color: bgColor }).catch(() => {})
+}
+
+export function reapplyThemeBars() {
+  return syncNativeBars(isDarkTheme.value)
+}
+
 export function useTheme() {
   if (!applied) {
     applied = true
@@ -48,14 +66,7 @@ export function useTheme() {
         .querySelector('meta[name="theme-color"]')
         ?.setAttribute('content', dark ? '#1C1815' : '#FAF6F0')
 
-      // 原生 App：同步状态栏底色、容器底色（兼容 Android 15 Edge-to-Edge）与图标文字色
-      if (isNativeApp()) {
-        const bgColor = dark ? '#1C1815' : '#FAF6F0'
-        StatusBar.show().catch(() => {})
-        StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => {})
-        StatusBar.setBackgroundColor({ color: bgColor }).catch(() => {})
-        WidgetBridge.syncSystemBars({ dark, color: bgColor }).catch(() => {})
-      }
+      syncNativeBars(dark)
     })
   }
 

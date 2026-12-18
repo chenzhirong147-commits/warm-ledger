@@ -1,5 +1,5 @@
 // 应用自动更新状态管理（单例）
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { showToast } from './useLedger'
 import { isNativeApp } from '../platform/native'
 import {
@@ -55,6 +55,28 @@ function getEffectiveWebVersion() {
   if (active && active !== 'builtin') return active
   return getWebBuildInfo().webVersion
 }
+
+function formatPrefixedVersion(v) {
+  const clean = String(v || '').trim()
+  if (!clean) return '—'
+  return clean.startsWith('v') ? clean : `v${clean}`
+}
+
+function formatApkVersion(name, code) {
+  const ver = formatPrefixedVersion(name || getWebBuildInfo().webVersion)
+  const num = Number(code) || 0
+  return num > 0 ? `${ver} (${num})` : ver
+}
+
+const versionLabel = computed(() => {
+  if (!isNativeApp()) return formatPrefixedVersion(currentVersionInfo.webVersion)
+  const base = formatApkVersion(currentVersionInfo.nativeVersionName, currentVersionInfo.nativeVersionCode)
+  const active = currentVersionInfo.activeWebVersion
+  if (active && active !== 'builtin') {
+    return `${base} · 热更 ${formatPrefixedVersion(active)}`
+  }
+  return base
+})
 
 export function useAppUpdater() {
   /** App.vue 挂载后调用：确认热更成功 + 延迟静默检查 */
@@ -114,11 +136,11 @@ export function useAppUpdater() {
 
       if (manifestNativeCode > nativeCode) {
         // 轨道 B：原生版本更高 → APK 整包更新
-        const versionLabel = manifest.version || manifest.webVersion || `native-${manifestNativeCode}`
+        const nextName = manifest.apkVersionName || String(manifest.version || '').split('+')[0] || `build-${manifestNativeCode}`
         info = {
           kind: 'apk',
-          version: String(versionLabel),
-          currentVersion: currentVersionInfo.nativeVersionName || getWebBuildInfo().webVersion,
+          version: formatApkVersion(nextName, manifestNativeCode),
+          currentVersion: formatApkVersion(currentVersionInfo.nativeVersionName || getWebBuildInfo().webVersion, nativeCode),
           size: Number(manifest.apkSize) || 0,
           changelog: manifest.changelog || '',
           assetPath: manifest.apkUrl,
@@ -131,8 +153,9 @@ export function useAppUpdater() {
         // 轨道 A：前端版本更高 → OTA 热更新
         info = {
           kind: 'web',
-          version: manifest.webVersion,
-          currentVersion: getEffectiveWebVersion(),
+          version: formatPrefixedVersion(manifest.webVersion),
+          currentVersion: formatPrefixedVersion(getEffectiveWebVersion()),
+          rawVersion: manifest.webVersion,
           size: Number(manifest.webSize) || 0,
           changelog: manifest.changelog || '',
           assetPath: manifest.webUrl,
@@ -178,7 +201,7 @@ export function useAppUpdater() {
       if (updateInfo.value.kind === 'web') {
         await applyWebBundle({
           url: updateInfo.value.url,
-          version: updateInfo.value.version,
+          version: updateInfo.value.rawVersion || updateInfo.value.version.replace(/^v/i, ''),
           sha256: updateInfo.value.sha256
         })
         // 原生侧 setServerBasePath 后 WebView 自动重载到新版本
@@ -283,6 +306,7 @@ export function useAppUpdater() {
     errorMsg,
     needInstallPermission,
     currentVersionInfo,
+    versionLabel,
     initUpdater,
     checkForUpdate,
     startUpdate,
