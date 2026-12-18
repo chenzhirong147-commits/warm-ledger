@@ -51,6 +51,8 @@ import {
 const {
   transactions,
   categories,
+  templates,
+  recurringRules,
   reloadAll,
   seedDemoData,
   clearAllTransactions,
