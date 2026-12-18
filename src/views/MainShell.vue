@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, h, onMounted, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, h, onMounted, defineAsyncComponent, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ReceiptText, PieChart, PiggyBank, Settings, Plus } from 'lucide-vue-next'
 import HomeView from './HomeView.vue'
@@ -43,6 +43,35 @@ function resolveInitialTab() {
 }
 const activeTab = ref(resolveInitialTab()) // 'home' | 'stats' | 'budget' | 'settings'
 const currentView = computed(() => VIEW_MAP[activeTab.value] || HomeView)
+const mainScrollEl = ref(null)
+const settingsResetTick = ref(0)
+const budgetResetTick = ref(0)
+const homeResetTick = ref(0)
+
+provide('shellResetTicks', {
+  settingsResetTick,
+  budgetResetTick,
+  homeResetTick
+})
+
+watch(
+  activeTab,
+  (next, prev) => {
+    if (prev === 'settings' && next !== 'settings') settingsResetTick.value++
+    if (prev === 'budget' && next !== 'budget') budgetResetTick.value++
+    if (prev === 'home' && next !== 'home') homeResetTick.value++
+  },
+  { flush: 'sync' }
+)
+
+function selectTab(tab) {
+  if (tab === activeTab.value) {
+    if (tab === 'settings') settingsResetTick.value++
+    mainScrollEl.value?.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+  activeTab.value = tab
+}
 
 // 响应 KeepAlive 缓存期间通过快捷方式 ./#/?tab=xxx 再次进入，并清理 URL 残留 query
 watch(
@@ -94,7 +123,7 @@ function goEdit(tx) {
 <template>
   <div class="flex-1 min-h-0 flex flex-col relative overflow-hidden">
     <!-- 主滚动内容区：KeepAlive 缓存各 Tab 页面，切回统计页不再重建、不再重新初始化 ECharts -->
-    <main class="flex-1 overflow-y-auto no-scrollbar pb-28">
+    <main ref="mainScrollEl" class="flex-1 overflow-y-auto no-scrollbar pb-28">
       <KeepAlive>
         <component
           :is="currentView"
@@ -113,7 +142,7 @@ function goEdit(tx) {
         <button
           class="flex flex-col items-center gap-0.5 py-0.5 transition"
           :class="activeTab === 'home' ? 'text-[#D97757]' : 'text-[#9A8B7E]'"
-          @click="activeTab = 'home'"
+          @click="selectTab('home')"
         >
           <span
             class="px-3 py-1 rounded-full transition-colors"
@@ -127,7 +156,7 @@ function goEdit(tx) {
         <button
           class="flex flex-col items-center gap-0.5 py-0.5 transition"
           :class="activeTab === 'stats' ? 'text-[#D97757]' : 'text-[#9A8B7E]'"
-          @click="activeTab = 'stats'"
+          @click="selectTab('stats')"
         >
           <span
             class="px-3 py-1 rounded-full transition-colors"
@@ -152,7 +181,7 @@ function goEdit(tx) {
         <button
           class="flex flex-col items-center gap-0.5 py-0.5 transition"
           :class="activeTab === 'budget' ? 'text-[#D97757]' : 'text-[#9A8B7E]'"
-          @click="activeTab = 'budget'"
+          @click="selectTab('budget')"
         >
           <span
             class="px-3 py-1 rounded-full transition-colors"
@@ -166,7 +195,7 @@ function goEdit(tx) {
         <button
           class="flex flex-col items-center gap-0.5 py-0.5 transition"
           :class="activeTab === 'settings' ? 'text-[#D97757]' : 'text-[#9A8B7E]'"
-          @click="activeTab = 'settings'"
+          @click="selectTab('settings')"
         >
           <span
             class="px-3 py-1 rounded-full transition-colors"

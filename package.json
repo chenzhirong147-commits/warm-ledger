@@ -2,7 +2,7 @@
   "name": "number-book",
   "private": true,
   "version": "1.0.0",
-  "nativeVersionCode": 4,
+  "nativeVersionCode": 5,
   "type": "module",
   "scripts": {
     "dev": "vite --host",

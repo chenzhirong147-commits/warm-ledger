@@ -23,6 +23,7 @@ export async function initNativeShell(router) {
 
   try {
     // 仅固定铺满策略；状态栏深浅色统一由 useTheme() 单一事实源同步
+    await StatusBar.show()
     await StatusBar.setOverlaysWebView({ overlay: false })
   } catch {
     // 个别 ROM 不支持状态栏定制时静默降级

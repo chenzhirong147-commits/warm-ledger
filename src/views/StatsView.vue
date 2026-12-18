@@ -617,8 +617,13 @@ watch(
 // ===== 手账总结海报 =====
 const posterOpen = ref(false)
 
-function computeStreakDays() {
-  const dates = new Set(transactions.value.map((t) => t.date))
+function normalizeDateKey(raw) {
+  const s = String(raw || '').trim().slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''
+}
+
+function computeActiveStreakDays() {
+  const dates = new Set(transactions.value.map((t) => normalizeDateKey(t.date)).filter(Boolean))
   if (!dates.size) return 0
   const key = (dt) =>
     `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
@@ -633,6 +638,27 @@ function computeStreakDays() {
     cursor.setDate(cursor.getDate() - 1)
   }
   return streak
+}
+
+function computePeriodLongestStreak(list) {
+  const sorted = Array.from(
+    new Set((list || []).map((t) => normalizeDateKey(t.date)).filter(Boolean))
+  ).sort()
+  if (!sorted.length) return 0
+  let best = 1
+  let run = 1
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = new Date(`${sorted[i - 1]}T00:00:00`)
+    const curr = new Date(`${sorted[i]}T00:00:00`)
+    const diffDays = Math.round((curr - prev) / 86400000)
+    if (diffDays === 1) {
+      run++
+      if (run > best) best = run
+    } else if (diffDays > 1) {
+      run = 1
+    }
+  }
+  return best
 }
 
 const posterReport = computed(() => {
@@ -656,6 +682,14 @@ const posterReport = computed(() => {
       return { name: cat.name, color: cat.color, amount }
     })
 
+  // 当前周期且近两天有记账展示当前连续天数，历史周期或暂未连续时展示周期内最长连记天数
+  const isCurrentPeriod =
+    (periodMode.value === 'month' && selectedMonth.value === getCurrentMonthStr()) ||
+    (periodMode.value === 'year' && Number(selectedYear.value) === new Date().getFullYear())
+  const activeStreak = isCurrentPeriod ? computeActiveStreakDays() : 0
+  const periodStreak = computePeriodLongestStreak(list)
+  const useActive = activeStreak > 0
+
   return {
     title: periodMode.value === 'year' ? `${selectedYear.value} 年度手账总结` : `${periodLabel.value} 手账总结`,
     periodLabel: periodLabel.value,
@@ -665,7 +699,8 @@ const posterReport = computed(() => {
     count: list.length,
     topCategories,
     maxSingle: maxTx ? { amount: maxTx.amount, note: maxTx.note, date: maxTx.date } : null,
-    streakDays: computeStreakDays()
+    streakLabel: useActive ? '连续记账' : '最长连记',
+    streakDays: useActive ? activeStreak : periodStreak
   }
 })
 </script>

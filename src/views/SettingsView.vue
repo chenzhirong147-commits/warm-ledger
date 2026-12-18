@@ -1,8 +1,11 @@
 <script setup>
-import { ref, computed, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, inject, nextTick, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue'
 import {
   Plus,
   GripVertical,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
   Trash2,
   Pencil,
   Download,
@@ -382,8 +385,20 @@ function openPage(page) {
 
 function goMenu() {
   activePage.value = 'menu'
+  catSortMode.value = false
   clearDragState()
   nextTick(() => settingsRootEl.value?.closest('main')?.scrollTo({ top: 0 }))
+}
+
+const shellResetTicks = inject('shellResetTicks', null)
+if (shellResetTicks?.settingsResetTick) {
+  watch(
+    shellResetTicks.settingsResetTick,
+    () => {
+      goMenu()
+    },
+    { flush: 'sync' }
+  )
 }
 
 onActivated(() => {
@@ -392,6 +407,7 @@ onActivated(() => {
 
 onDeactivated(() => {
   isSettingsActive.value = false
+  catSortMode.value = false
   clearDragState()
 })
 
@@ -403,6 +419,20 @@ useBackClose(
 
 // 分类管理状态
 const catTab = ref('expense')
+const catSortMode = ref(false)
+watch(catTab, () => {
+  catSortMode.value = false
+  clearDragState()
+})
+
+async function moveCategoryStep(idx, delta) {
+  const nextIdx = idx + delta
+  const ordered = [...visibleCategories.value]
+  if (nextIdx < 0 || nextIdx >= ordered.length) return
+  const [moved] = ordered.splice(idx, 1)
+  ordered.splice(nextIdx, 0, moved)
+  await reorderCategories(ordered.map((c) => c.id))
+}
 const showCatForm = ref(false)
 const catForm = ref({
   id: '',
@@ -1170,7 +1200,7 @@ useBackClose(confirmOpen, closeConfirm)
 
       <!-- 1. 自定义分类管理 -->
       <div v-if="activePage === 'categories'" class="space-y-3">
-      <div class="flex items-center justify-between">
+      <div class="flex items-center justify-between gap-2">
         <div class="inline-flex p-1 rounded-full journal-segment">
           <button
             class="px-3.5 py-1 rounded-full text-xs font-semibold"
@@ -1188,13 +1218,31 @@ useBackClose(confirmOpen, closeConfirm)
           </button>
         </div>
 
-        <button
-          class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#D97757] text-white text-xs font-semibold active:scale-95"
-          @click="openNewCat"
-        >
-          <Plus :size="14" />
-          新增分类
-        </button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            v-if="visibleCategories.length > 1"
+            type="button"
+            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-semibold active:scale-95 transition whitespace-nowrap"
+            :class="
+              catSortMode
+                ? 'bg-[#3D352E] text-[#FFFDF9]'
+                : 'bg-[#FFFDF9] border border-[#E6DACB] text-[#6B5D52]'
+            "
+            @click="catSortMode = !catSortMode; clearDragState()"
+          >
+            <ArrowUpDown :size="13" />
+            {{ catSortMode ? '完成' : '排序' }}
+          </button>
+          <button
+            v-if="!catSortMode"
+            type="button"
+            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#D97757] text-white text-xs font-semibold active:scale-95 whitespace-nowrap"
+            @click="openNewCat"
+          >
+            <Plus :size="14" />
+            新增分类
+          </button>
+        </div>
       </div>
 
       <!-- 新增/编辑分类表单 -->
@@ -1259,8 +1307,14 @@ useBackClose(confirmOpen, closeConfirm)
         </div>
       </div>
 
-      <!-- 分类列表（按住手柄上下拖拽调整顺序） -->
-      <div class="text-[11px] text-[#9A8B7E] px-1">按住列表右侧手柄上下拖动，即可调整分类顺序。</div>
+      <!-- 分类列表（默认专注浏览与编辑，防右手误触拖拽；进入「排序」模式后支持 ↑↓ 点按与左侧拖动） -->
+      <div class="text-[11px] text-[#9A8B7E] px-1">
+        {{
+          catSortMode
+            ? '点击右侧 ↑ ↓ 按钮或按住左侧手柄拖动排序，完成后点右上角「完成」。'
+            : '上下滑动浏览全部分类；需要调整显示顺序时请点右上角「排序」。'
+        }}
+      </div>
       <div
         ref="catListRef"
         class="journal-card rounded-[22px] divide-y divide-[#F4ECE1] overflow-hidden"
@@ -1276,15 +1330,11 @@ useBackClose(confirmOpen, closeConfirm)
           "
           :style="dragItemStyle(idx)"
         >
-          <div class="flex items-center gap-3">
-            <CategoryIcon :icon="cat.icon" :color="cat.color" :bg="cat.bg" size="lg" />
-            <span class="text-[13px] font-semibold text-[#3D352E]">{{ cat.name }}</span>
-          </div>
-
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-3 min-w-0">
             <button
+              v-if="catSortMode"
               type="button"
-              class="w-7 h-7 flex items-center justify-center text-[#B9AB9D] touch-none cursor-grab active:cursor-grabbing"
+              class="w-7 h-9 -ml-1 flex items-center justify-center text-[#B9AB9D] touch-none cursor-grab active:cursor-grabbing shrink-0"
               title="按住拖动调整顺序"
               aria-label="按住拖动调整顺序"
               @pointerdown="onDragHandleDown($event, idx)"
@@ -1294,7 +1344,36 @@ useBackClose(confirmOpen, closeConfirm)
             >
               <GripVertical :size="17" />
             </button>
+            <CategoryIcon :icon="cat.icon" :color="cat.color" :bg="cat.bg" size="lg" />
+            <span class="text-[13px] font-semibold text-[#3D352E] truncate">{{ cat.name }}</span>
+          </div>
+
+          <div v-if="catSortMode" class="flex items-center gap-1.5 shrink-0">
             <button
+              type="button"
+              :disabled="idx === 0"
+              class="w-7 h-7 rounded-lg bg-[#FAF5EE] text-[#6B5D52] flex items-center justify-center active:scale-95 disabled:opacity-30"
+              title="上移"
+              aria-label="上移"
+              @click="moveCategoryStep(idx, -1)"
+            >
+              <ArrowUp :size="14" />
+            </button>
+            <button
+              type="button"
+              :disabled="idx === visibleCategories.length - 1"
+              class="w-7 h-7 rounded-lg bg-[#FAF5EE] text-[#6B5D52] flex items-center justify-center active:scale-95 disabled:opacity-30"
+              title="下移"
+              aria-label="下移"
+              @click="moveCategoryStep(idx, 1)"
+            >
+              <ArrowDown :size="14" />
+            </button>
+          </div>
+
+          <div v-else class="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
               class="w-7 h-7 rounded-lg bg-[#FAF5EE] text-[#7A6C60] flex items-center justify-center"
               @click="openEditCat(cat)"
               title="编辑"
@@ -1302,6 +1381,7 @@ useBackClose(confirmOpen, closeConfirm)
               <Pencil :size="13" />
             </button>
             <button
+              type="button"
               class="w-7 h-7 rounded-lg bg-[#FDECEC] text-[#D95D5D] flex items-center justify-center"
               @click="removeCat(cat.id)"
               title="删除"

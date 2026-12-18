@@ -2,6 +2,7 @@ package com.warmledger.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -11,10 +12,31 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.warmledger.app.widget.LedgerWidgetProvider;
 
 /**
- * 前端 → 原生 Widget 桥接：写入 SharedPreferences 并通知桌面小组件刷新
+ * 前端 → 原生桥接：刷新桌面小组件 + 同步 Android 15 Edge-to-Edge 状态栏底色与文字色
  */
 @CapacitorPlugin(name = "WidgetBridge")
 public class WidgetBridgePlugin extends Plugin {
+
+    @PluginMethod
+    public void syncSystemBars(PluginCall call) {
+        boolean dark = call.getBoolean("dark", false);
+        String rawColor = call.getString("color", dark ? "#1C1815" : "#FAF6F0");
+        int parsedColor;
+        try {
+            parsedColor = Color.parseColor(rawColor);
+        } catch (IllegalArgumentException e) {
+            parsedColor = Color.parseColor(dark ? "#1C1815" : "#FAF6F0");
+        }
+        final int finalColor = parsedColor;
+        getBridge().executeOnMainThread(() -> {
+            MainActivity.applySystemBarsAppearance(
+                    getActivity(),
+                    dark,
+                    finalColor,
+                    getBridge() != null ? getBridge().getWebView() : null);
+            call.resolve();
+        });
+    }
 
     @PluginMethod
     public void syncWidget(PluginCall call) {

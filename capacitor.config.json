@@ -14,7 +14,7 @@
       "launchFadeOutDuration": 280,
       "backgroundColor": "#FAF6F0",
       "androidScaleType": "CENTER_CROP",
-      "splashFullScreen": true,
+      "splashFullScreen": false,
       "showSpinner": false
     },
     "StatusBar": {
