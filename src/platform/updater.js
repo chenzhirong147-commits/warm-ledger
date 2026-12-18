@@ -235,7 +235,7 @@ export async function fetchManifest(url, mirrorPrefix = '') {
 // ===== 轨道 A：OTA 热更新 =====
 
 export async function applyWebBundle({ url, version, sha256 }) {
-  if (!isNativeApp()) throw new Error('浏览器环境不支持热更新，请刷新页面获取最新版本')
+  if (!isNativeApp()) throw new Error('浏览器端不支持应用内热更新，请使用 Android 安装包')
   // 重载 WebView 前先释放数据库连接，确保数据安全落盘且新页面可干净重连
   await closeSqliteConnection().catch(() => {})
   return AppUpdater.downloadAndApplyWebBundle({

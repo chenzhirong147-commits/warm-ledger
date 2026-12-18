@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterView, useRouter } from 'vue-router'
 import { SplashScreen } from '@capacitor/splash-screen'
 import PrivacyLockModal from './components/PrivacyLockModal.vue'
@@ -11,6 +11,7 @@ import { useAppUpdater } from './composables/useAppUpdater'
 import { useTheme } from './composables/useTheme'
 import { initNativeShell, isNativeApp } from './platform/native'
 import { bindNotificationTap } from './platform/notifications'
+import { consumePendingNativeRoute } from './platform/widget'
 
 const { init, initialized, toastMessage, toastAction } = useLedger()
 const { isLocked, initLock } = usePrivacyLock()
@@ -66,6 +67,19 @@ function waitForDataReady(timeoutMs = 2500) {
   })
 }
 
+async function applyPendingLaunchRoute() {
+  const route = await consumePendingNativeRoute()
+  if (!route) return
+  await router.isReady()
+  if (route === '/add') {
+    if (router.currentRoute.value.path !== '/add') {
+      await router.push('/add')
+    }
+  } else {
+    await router.replace(route)
+  }
+}
+
 onMounted(async () => {
   try {
     sessionStorage.setItem(LAUNCH_SHOWN_KEY, '1')
@@ -77,6 +91,10 @@ onMounted(async () => {
 
   initNativeShell(router)
   bindNotificationTap(router)
+  if (isNativeApp()) {
+    window.addEventListener('warm-native-route', applyPendingLaunchRoute)
+    applyPendingLaunchRoute().catch(() => {})
+  }
   initLock()
   init().catch(() => {})
   // 确认 OTA 热更成功（confirmBundleReady）+ 延迟静默检查更新
@@ -95,6 +113,10 @@ onMounted(async () => {
   setTimeout(() => {
     splashVisible.value = false
   }, 300)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('warm-native-route', applyPendingLaunchRoute)
 })
 
 // 原生 App 铺满全屏（无桌面预览圆角相框），并适配状态栏安全区

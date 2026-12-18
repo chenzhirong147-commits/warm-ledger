@@ -4,4 +4,10 @@
     <string name="title_activity_main">暖账</string>
     <string name="package_name">com.warmledger.app</string>
     <string name="custom_url_scheme">com.warmledger.app</string>
+    <string name="shortcut_add_short">记一笔</string>
+    <string name="shortcut_add_long">快速记一笔</string>
+    <string name="shortcut_stats_short">收支统计</string>
+    <string name="shortcut_stats_long">查看收支统计</string>
+    <string name="shortcut_budget_short">预算规划</string>
+    <string name="shortcut_budget_long">查看本月预算</string>
 </resources>

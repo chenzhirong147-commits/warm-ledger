@@ -19,6 +19,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     private boolean lastBarsDark = false;
     private int lastBarsColor = Color.parseColor("#FAF6F0");
+    private String pendingLaunchRoute = null;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -34,7 +35,7 @@ public class MainActivity extends BridgeActivity {
         boolean systemDark = nightMask == Configuration.UI_MODE_NIGHT_YES;
         updateSystemBarsState(systemDark, Color.parseColor(systemDark ? "#1C1815" : "#FAF6F0"));
 
-        applyWidgetRoute(getIntent(), 1200);
+        captureLaunchRoute(getIntent());
     }
 
     @Override
@@ -46,6 +47,7 @@ public class MainActivity extends BridgeActivity {
                 lastBarsDark,
                 lastBarsColor,
                 getBridge() != null ? getBridge().getWebView() : null);
+        notifyPendingRoute();
     }
 
     public void updateSystemBarsState(boolean dark, int color) {
@@ -108,30 +110,72 @@ public class MainActivity extends BridgeActivity {
     public void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        applyWidgetRoute(intent, 300);
+        captureLaunchRoute(intent);
+        notifyPendingRoute();
     }
 
-    /** 桌面小组件点击「+ 记一笔」后，把 widget_route 转成 WebView 内的 hash 路由 */
-    private void applyWidgetRoute(Intent intent, long delayMs) {
+    /** 供 WidgetBridgePlugin 在前端就绪/热恢复时读取并消费挂起的快捷入口路由 */
+    public synchronized String consumePendingRoute() {
+        String route = pendingLaunchRoute;
+        pendingLaunchRoute = null;
+        return route != null ? route : "";
+    }
+
+    /** 解析桌面小组件与长按快捷入口带来的目标路由，并立即消费掉 Intent 参数防止重放 */
+    private void captureLaunchRoute(Intent intent) {
         if (intent == null) return;
-        // 从最近任务列表历史卡片冷启恢复时，绝不重放旧的小组件直达参数
+        // 从最近任务列表历史卡片冷启恢复时，绝不重放旧的快捷入口参数
         if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            synchronized (this) {
+                pendingLaunchRoute = null;
+            }
             intent.removeExtra("widget_route");
+            intent.setAction(Intent.ACTION_MAIN);
             setIntent(intent);
             return;
         }
-        final String route = intent.getStringExtra("widget_route");
-        if (route == null || route.isEmpty()) return;
+        String route = extractLaunchRoute(intent);
         intent.removeExtra("widget_route");
+        if (route != null && !route.isEmpty()) {
+            intent.setAction(Intent.ACTION_MAIN);
+        }
         setIntent(intent);
-        final String safe = route.replace("'", "").replace("\\", "");
+        if (route == null || route.isEmpty()) return;
+        String safe = route.replace("'", "").replace("\\", "").trim();
+        if (!safe.startsWith("/")) safe = "/" + safe;
+        synchronized (this) {
+            pendingLaunchRoute = safe;
+        }
+    }
+
+    private String extractLaunchRoute(Intent intent) {
+        String route = intent.getStringExtra("widget_route");
+        if (route != null && !route.isEmpty()) return route;
+        String action = intent.getAction();
+        if ("com.warmledger.app.action.SHORTCUT_ADD".equals(action)
+                || "com.warmledger.app.action.WIDGET_ADD".equals(action)) {
+            return "/add";
+        }
+        if ("com.warmledger.app.action.SHORTCUT_STATS".equals(action)) {
+            return "/?tab=stats";
+        }
+        if ("com.warmledger.app.action.SHORTCUT_BUDGET".equals(action)) {
+            return "/?tab=budget";
+        }
+        return null;
+    }
+
+    private void notifyPendingRoute() {
+        synchronized (this) {
+            if (pendingLaunchRoute == null || pendingLaunchRoute.isEmpty()) return;
+        }
         final android.webkit.WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView == null) return;
-        webView.postDelayed(() -> {
+        webView.post(() -> {
             if (getBridge() != null && getBridge().getWebView() != null) {
                 getBridge().getWebView().evaluateJavascript(
-                        "window.location.hash = '#" + safe + "'", null);
+                        "window.dispatchEvent(new CustomEvent('warm-native-route'))", null);
             }
-        }, delayMs);
+        });
     }
 }

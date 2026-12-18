@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 
+import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -66,5 +67,16 @@ public class WidgetBridgePlugin extends Plugin {
             // 桌面更新失败不影响主流程
         }
         call.resolve();
+    }
+
+    @PluginMethod
+    public void consumePendingRoute(PluginCall call) {
+        String route = "";
+        if (getActivity() instanceof MainActivity) {
+            route = ((MainActivity) getActivity()).consumePendingRoute();
+        }
+        JSObject ret = new JSObject();
+        ret.put("route", route != null ? route : "");
+        call.resolve(ret);
     }
 }

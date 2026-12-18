@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="add_tx"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_add"
+        android:shortcutShortLabel="@string/shortcut_add_short"
+        android:shortcutLongLabel="@string/shortcut_add_long">
+        <intent
+            android:action="com.warmledger.app.action.SHORTCUT_ADD"
+            android:targetPackage="com.warmledger.app"
+            android:targetClass="com.warmledger.app.MainActivity">
+            <extra android:name="widget_route" android:value="/add" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="stats"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_stats"
+        android:shortcutShortLabel="@string/shortcut_stats_short"
+        android:shortcutLongLabel="@string/shortcut_stats_long">
+        <intent
+            android:action="com.warmledger.app.action.SHORTCUT_STATS"
+            android:targetPackage="com.warmledger.app"
+            android:targetClass="com.warmledger.app.MainActivity">
+            <extra android:name="widget_route" android:value="/?tab=stats" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="budget"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_budget"
+        android:shortcutShortLabel="@string/shortcut_budget_short"
+        android:shortcutLongLabel="@string/shortcut_budget_long">
+        <intent
+            android:action="com.warmledger.app.action.SHORTCUT_BUDGET"
+            android:targetPackage="com.warmledger.app"
+            android:targetClass="com.warmledger.app.MainActivity">
+            <extra android:name="widget_route" android:value="/?tab=budget" />
+        </intent>
+    </shortcut>
+</shortcuts>

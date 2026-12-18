@@ -2,7 +2,7 @@
   "name": "number-book",
   "private": true,
   "version": "1.1.0",
-  "nativeVersionCode": 6,
+  "nativeVersionCode": 7,
   "type": "module",
   "scripts": {
     "dev": "vite --host",
@@ -38,7 +38,6 @@
     "@tailwindcss/vite": "^4.0.14",
     "@vitejs/plugin-vue": "^5.2.1",
     "tailwindcss": "^4.0.14",
-    "vite": "^6.2.2",
-    "vite-plugin-pwa": "^0.21.1"
+    "vite": "^6.2.2"
   }
 }

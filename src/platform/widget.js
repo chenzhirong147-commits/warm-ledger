@@ -26,3 +26,14 @@ export async function syncDesktopWidget({ monthExpense, totalBudget }) {
     // 小组件同步失败不影响记账主流程
   }
 }
+
+/** 读取并消费一次由桌面快捷方式或小组件触发的挂起路由 */
+export async function consumePendingNativeRoute() {
+  if (!isNativeApp()) return ''
+  try {
+    const res = await getPlugin().consumePendingRoute()
+    return typeof res?.route === 'string' ? res.route : ''
+  } catch {
+    return ''
+  }
+}
